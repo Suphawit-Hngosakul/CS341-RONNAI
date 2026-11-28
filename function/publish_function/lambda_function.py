@@ -300,6 +300,40 @@ def _quantile(sorted_vals, q):
     return sorted_vals[min(len(sorted_vals) - 1, max(0, int(round(q * (len(sorted_vals) - 1)))))]
 
 
+def utm_to_lonlat(x, y, zone=47, north=True):
+    """UTM (WGS84) -> (lon, lat) สูตรมาตรฐาน (Snyder) แม่นระดับเซนติเมตร ไม่ต้องใช้ pyproj"""
+    import math
+    a, f, k0 = 6378137.0, 1 / 298.257223563, 0.9996
+    e2 = f * (2 - f)
+    ep2 = e2 / (1 - e2)
+    x -= 500000.0
+    if not north:
+        y -= 10000000.0
+    m = y / k0
+    mu = m / (a * (1 - e2 / 4 - 3 * e2 ** 2 / 64 - 5 * e2 ** 3 / 256))
+    e1 = (1 - math.sqrt(1 - e2)) / (1 + math.sqrt(1 - e2))
+    p1 = (mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * math.sin(2 * mu)
+          + (21 * e1 ** 2 / 16 - 55 * e1 ** 4 / 32) * math.sin(4 * mu)
+          + (151 * e1 ** 3 / 96) * math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * math.sin(8 * mu))
+    s1, c1, t1 = math.sin(p1), math.cos(p1), math.tan(p1)
+    n1 = a / math.sqrt(1 - e2 * s1 ** 2)
+    tt, cc = t1 ** 2, ep2 * c1 ** 2
+    r1 = a * (1 - e2) / (1 - e2 * s1 ** 2) ** 1.5
+    d = x / (n1 * k0)
+    lat = p1 - (n1 * t1 / r1) * (d ** 2 / 2 - (5 + 3 * tt + 10 * cc - 4 * cc ** 2 - 9 * ep2) * d ** 4 / 24
+                                 + (61 + 90 * tt + 298 * cc + 45 * tt ** 2 - 252 * ep2 - 3 * cc ** 2) * d ** 6 / 720)
+    lon = (d - (1 + 2 * tt + cc) * d ** 3 / 6
+           + (5 - 2 * cc + 28 * tt - 3 * cc ** 2 + 8 * ep2 + 24 * tt ** 2) * d ** 5 / 120) / c1
+    return math.degrees(lon) + (zone - 1) * 6 - 180 + 3, math.degrees(lat)
+
+
+def _to_lonlat(c):
+    """พิกัดที่เป็นเมตร (UTM 47N / EPSG:32647 เช่น [672345, 1534567]) -> องศา ส่วนพิกัดองศาอยู่แล้วคงเดิม"""
+    if isinstance(c[0], (int, float)):
+        return list(utm_to_lonlat(c[0], c[1])) if abs(c[0]) > 180 or abs(c[1]) > 90 else c
+    return [_to_lonlat(v) for v in c]
+
+
 def build_grid(grid_rows, grid_fc):
     """กริด 90 ม.: รูปทรง (ครั้งเดียว) + ค่าต่อช่องแยกไฟล์ตาม (ปี, ช่วงเวลา) เก็บเป็น array สั้น ๆ ให้เว็บโหลดเร็ว"""
     files, summary = {}, {"available": False, "cells": 0, "periods": {}}
@@ -309,7 +343,8 @@ def build_grid(grid_rows, grid_fc):
         if p.get("cell_id") and f.get("geometry"):
             cells.append({"type": "Feature", "properties": {"cell_id": p["cell_id"]},
                           "geometry": {"type": f["geometry"]["type"],
-                                       "coordinates": _round_coords(f["geometry"]["coordinates"])}})
+                                       # GEE อาจ export กริดเป็นพิกัด EPSG:32647 (เมตร) แผนที่ต้องใช้องศา
+                                       "coordinates": _round_coords(_to_lonlat(f["geometry"]["coordinates"]))}})
     if cells:
         files["grid/cells.geojson"] = {"type": "FeatureCollection", "features": cells}
         summary["cells"] = len(cells)

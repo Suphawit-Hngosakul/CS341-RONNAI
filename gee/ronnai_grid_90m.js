@@ -148,5 +148,7 @@ Export.table.toDrive({
   collection: all, description: 'ronnai_grid_' + tag, folder: 'GEE_exports',
   fileNamePrefix: 'grid_' + tag, fileFormat: 'CSV', selectors: COLS});
 Export.table.toDrive({                                         // รูปทรงกริด: export ครั้งเดียวพอ (ไม่ขึ้นกับปี)
-  collection: cells.select(['cell_id']), description: 'ronnai_grid_90m_geojson', folder: 'GEE_exports',
+  // แปลงเป็น EPSG:4326 (องศา) ให้แผนที่บนเว็บใช้ได้ตรง (กริดสร้างใน EPSG:32647 = เมตร)
+  collection: cells.map(function (f) { return ee.Feature(f.geometry().transform('EPSG:4326', 0.1), {cell_id: f.get('cell_id')}); }),
+  description: 'ronnai_grid_90m_geojson', folder: 'GEE_exports',
   fileNamePrefix: 'grid_90m', fileFormat: 'GeoJSON'});

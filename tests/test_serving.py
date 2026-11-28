@@ -229,3 +229,20 @@ def test_api_grid_routes(monkeypatch):
     assert call("/data/grid.geojson")[0] == 200
     monkeypatch.setattr(api, "load", lambda key: data.get(key) if not key.startswith("grid/") else None)
     assert call("/data/grid.geojson")[0] == 404
+
+
+def test_grid_cells_in_utm_meters_are_converted_to_lonlat():
+    """GEE export กริดเป็น EPSG:32647 (เมตร) -> publish แปลงเป็นองศาให้ (ไม่งั้นกริดไปอยู่นอกโลกบนแผนที่)"""
+    # จุดอ้างอิง (ค่าจาก pyproj EPSG:32647 -> 4326): (669516.89, 1535841.54) = (100.5688, 13.8875)
+    lon, lat = pub.utm_to_lonlat(669516.89, 1535841.54)
+    assert abs(lon - 100.5688) < 1e-6 and abs(lat - 13.8875) < 1e-6
+    utm_cell = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"cell_id": "g1"},
+        "geometry": {"type": "Polygon", "coordinates": [[[670310, 1535866], [670400, 1535866], [670400, 1535956],
+                                                         [670310, 1535956], [670310, 1535866]]]}}]}
+    files, _ = pub.build_grid([], utm_cell)
+    ring = files["grid/cells.geojson"]["features"][0]["geometry"]["coordinates"][0]
+    assert all(100 < x < 101 and 13 < y < 14 for x, y in ring)
+    deg = {"type": "FeatureCollection", "features": [{"type": "Feature", "properties": {"cell_id": "g2"},
+        "geometry": square(100.5, 13.8, 0.0004)}]}
+    ring2 = pub.build_grid([], deg)[0]["grid/cells.geojson"]["features"][0]["geometry"]["coordinates"][0]
+    assert ring2[0] == [100.4996, 13.7996]                          # องศาอยู่แล้ว ไม่แปลงซ้ำ
