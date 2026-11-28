@@ -5,6 +5,9 @@
 # Lambda ronnai-publish-batch / ronnai-api ถูกสร้างโดย deploy (อยู่ใน FUNCS) ไฟล์นี้แค่ต่อ API Gateway ให้
 # API Gateway -> Lambda ใช้ resource policy ของ Lambda (เหมือน EventBridge -> start-pipeline) จึงใช้ LabRole ได้
 
+API_RATE_LIMIT="${API_RATE_LIMIT:-10}"     # คำขอต่อวินาที (เฉลี่ย) ทั้ง API
+API_BURST_LIMIT="${API_BURST_LIMIT:-20}"   # คำขอพร้อมกันสูงสุดชั่วขณะ
+
 api_id() {   # id ของ HTTP API ชื่อ $API_NAME (ไม่มี -> ว่าง)
   aws_ apigatewayv2 get-apis --query "Items[?Name=='$API_NAME'].ApiId | [0]" --output text 2>/dev/null \
     | tr -d '\r' | grep -v '^None$' || true
@@ -76,6 +79,10 @@ ensure_http_api() {   # HTTP API (route $default -> Lambda api) + CORS + สิ�
         --source-arn "arn:aws:execute-api:$REGION:$ACCOUNT_ID:$id/*" 2>&1)"; then
     grep -q ResourceConflictException <<<"$err" || die "ให้สิทธิ์ API Gateway เรียก $fn ไม่ได้: $err"
   fi
+  # กันคนกด/บอตยิงถี่จนเปลือง: จำกัดทั้ง API ที่ API_RATE_LIMIT req/s (เกินจะได้ 429 ไม่ถึง Lambda)
+  aws_ apigatewayv2 update-stage --api-id "$id" --stage-name '$default' \
+    --default-route-settings "ThrottlingRateLimit=$API_RATE_LIMIT,ThrottlingBurstLimit=$API_BURST_LIMIT" >/dev/null \
+    && ok "จำกัดอัตรา $API_RATE_LIMIT req/s (burst $API_BURST_LIMIT)" || warn "ตั้ง throttling ของ API ไม่ได้"
   API_URL="https://$id.execute-api.$REGION.amazonaws.com"
   ok "API: $API_URL"
 }
