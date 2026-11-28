@@ -1,7 +1,7 @@
 """ตรวจโครง infra/state_machine.asl.json (Issue #18) โดยไม่ต้องใช้ AWS
 
 - JSON ถูกต้อง, Next/Default ทุกตัวชี้ไป state ที่มีจริง, ทุก state เดินถึงได้จาก StartAt
-- Task ทั้ง 5 ชี้ไป Lambda ที่ infra/ronnai_aws.sh deploy สร้าง (FUNCS) ตามลำดับ check -> ingest -> validate -> transform -> verify
+- Task ทั้ง 6 ชี้ไป Lambda ที่ infra/ronnai_aws.sh deploy สร้าง (FUNCS) ตามลำดับ check -> ingest -> validate -> transform -> verify -> publish
 - ค่า status ที่ Choice ใช้ ต้องเป็นค่าที่ Lambda คืนจริง (ดูจากโค้ดใน function/)
 """
 import json
@@ -45,9 +45,10 @@ def test_tasks_call_deployed_lambdas_in_order():
     funcs = re.findall(r'^\s+"([a-z-]+):[a-z_]+_function:', DEPLOY.read_text(encoding="utf-8"), re.M)
     assert funcs[0] == "start-pipeline"                                     # ตัวเริ่ม execution (ไม่อยู่ใน state machine)
     funcs = funcs[1:]
-    assert funcs[-1] == "quarantine-file"                                   # (#32) ทางแยกของไฟล์ซ้ำ/ชื่อผิด ไม่อยู่บนทางหลัก
-    funcs = funcs[:-1]
-    assert funcs == ["check-batch", "ingest-batch", "validate-batch", "transform-batch", "verify-batch"]
+    assert funcs[-2:] == ["quarantine-file", "api"]                         # ไม่อยู่บนทางหลัก: (#32) ไฟล์ซ้ำ/ชื่อผิด, API ของเว็บ
+    funcs = funcs[:-2]
+    assert funcs == ["check-batch", "ingest-batch", "validate-batch", "transform-batch", "verify-batch",
+                     "publish-batch"]
     order, n = [], d["StartAt"]
     while n:
         st = d["States"][n]

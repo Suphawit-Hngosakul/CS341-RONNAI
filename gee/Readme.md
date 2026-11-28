@@ -1,4 +1,17 @@
-# gee/ (เวอร์ชัน polygon)
+# gee/
+
+> **ตอนนี้ใช้เวอร์ชัน v3 (Voronoi + รายเดือน)** — `ronnai_community_zonal.js`
+> โซน = Voronoi สำเร็จรูปจาก asset `communities2` (77 ชุมชน LS01–LS77 × รัศมี 150/200/300 ม. = 231 polygon)
+> คอลัมน์ `community_id, radius_m, period, year, zone_type (= voronoi), ...` โดย `period` = `01`..`12` หรือ `ANNUAL`
+> 1 ปี = 3003 แถว (LST/NDVI) และ 231 แถว (อาคาร, ANNUAL เท่านั้น) ตรงกับ `contracts/*.yaml` v3
+> master list = `communities_voronoi.csv` (กรอก name/district/lat/lon จาก communities2.csv ได้ เว็บจะแสดงชื่อ/หมุดให้)
+> ขอบเขตโซนสำหรับแผนที่: export `zonesFC` เป็น GeoJSON แล้ววางที่ `gee/communities_voronoi.geojson`
+> ```js
+> Export.table.toDrive({collection: zonesFC, description: 'ronnai_communities', folder: 'GEE_exports',
+>   fileNamePrefix: 'communities_voronoi', fileFormat: 'GeoJSON'});
+> ```
+> เนื้อหาด้านล่างเป็นเอกสารของเวอร์ชัน polygon (v2: buffer_m 300/500, 36 ชุมชน C0001–C0036) เก็บไว้อ้างอิง
+
 
 ## 1. ภาพรวม
 

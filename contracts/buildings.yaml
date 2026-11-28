@@ -1,16 +1,17 @@
 # Data contract: อาคาร (Issue #8) — ผลิตโดย gee/ronnai_community_zonal.js (Issue #6)
 # ระดับกฎ: BLOCK = ไม่ผ่าน ส่งแถว/batch ไป quarantine | STANDARDIZE = แก้แล้วผ่าน | WARN = ผ่านแต่ log
 source: buildings
-version: 2                 # v2 (#33): เวอร์ชัน polygon + คอลัมน์ zone_type
-description: ความหนาแน่นอาคารต่อชุมชน x buffer (Google Open Buildings v3 ความเชื่อมั่น >= 0.7) ข้อมูลอาคารคงที่ year คือปีวิเคราะห์ โซน = polygon ชุมชน r150 ม. ขยาย buffer_m จากขอบ
+version: 3                 # v3: โซน Voronoi 77 ชุมชน (LS01-LS77) x รัศมี 150/200/300 ม. x ช่วงเวลา (รายเดือน + ANNUAL)
+                           # v2 (#33) = polygon_r150 + buffer_m 300/500 (36 ชุมชน C0001-C0036) ไฟล์ v2 จะถูกกักทั้ง batch (ไม่มีคอลัมน์ radius_m/period)
+description: ความหนาแน่นอาคารต่อชุมชน x รัศมี (Google Open Buildings v3 ความเชื่อมั่น >= 0.7) ภาพนิ่ง ไม่ผูกกับเดือน period = ANNUAL เสมอ year คือปีวิเคราะห์ โซน = Voronoi
 format: csv
 encoding: utf-8            # ไม่มี BOM
-key: [community_id, buffer_m, year]
+key: [community_id, radius_m, period, year]
 master_list:
-  path: gee/communities.csv
+  path: gee/communities_voronoi.csv
   column: community_id
 
-standardize:
+standardize:               # ทำก่อนตรวจกฎ
   - strip_bom_from_header
   - trim_whitespace
   - cast_types
@@ -26,20 +27,25 @@ columns:
     nullable: false
     checks:
       - {rule: in_master_list, level: BLOCK}
-  - name: buffer_m
+  - name: radius_m                 # รัศมีสูงสุดของโซน Voronoi (ไม่ใช่ระยะขยายจากขอบแบบ buffer_m เดิม)
     type: int
     unit: m
     nullable: false
     checks:
-      - {rule: allowed_values, values: [300, 500], level: BLOCK}
-  - name: year
-    type: int
-    nullable: false
-  - name: zone_type                # เวอร์ชันโซนที่ GEE ใช้ (#33) ไฟล์เวอร์ชันจุดเดิมไม่มีคอลัมน์นี้ -> BATCH_BLOCKED
+      - {rule: allowed_values, values: [150, 200, 300], level: BLOCK}
+  - name: period                   # '01'..'12' = รายเดือน, ANNUAL = ทั้งปี (อ่านเป็น string จึงคงเลข 0 นำหน้า)
     type: string
     nullable: false
     checks:
-      - {rule: allowed_values, values: [polygon_r150], level: BLOCK}
+      - {rule: allowed_values, values: [ANNUAL], level: BLOCK}
+  - name: year
+    type: int
+    nullable: false
+  - name: zone_type                # เวอร์ชันโซนที่ GEE ใช้ (#33) ต้องตรงกับ ZONE_TYPE ในสคริปต์ GEE
+    type: string
+    nullable: false
+    checks:
+      - {rule: allowed_values, values: [voronoi], level: BLOCK}
   - name: builtup_pct
     type: float
     unit: percent

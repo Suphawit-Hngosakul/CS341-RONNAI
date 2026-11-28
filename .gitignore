@@ -29,3 +29,6 @@ Thumbs.db
 
 # ไฟล์ที่ Claude สร้างให้ (ไม่ขึ้น repo)
 Claudeoutput/
+config/endpoints.env
+dashboard/node_modules/
+dashboard/dist/

@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="th">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RONNAI · ความร้อนในชุมชน</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;600;700&display=swap" rel="stylesheet" />
+</head>
+
+<body>
+  <header>
+    <div class="brand">
+      <span class="brand-badge">RONNAI</span>
+      <div>
+        <strong>ความร้อนในชุมชน · ชุมชนไหนควรแก้ก่อน</strong>
+        <span class="brand-sub">CS341 · LST × NDVI × ความหนาแน่นอาคาร</span>
+      </div>
+    </div>
+
+    <nav id="tabs">
+      <button data-tab="map" class="active">1. แผนที่ชุมชน &amp; อาคาร 3D</button>
+      <button data-tab="rank">2. จัดลำดับความเร่งด่วน</button>
+      <button data-tab="method">3. ข้อมูล &amp; วิธีคำนวณ</button>
+    </nav>
+
+    <div class="globals">
+      <label>ปี <select id="sel-year" title="ปีของข้อมูลดาวเทียม"></select></label>
+      <label>ช่วงเวลา <select id="sel-period" title="ทั้งปี หรือรายเดือน"></select></label>
+      <label>รัศมีโซน <select id="sel-radius" title="รัศมีโซน Voronoi รอบชุมชน"></select></label>
+    </div>
+  </header>
+
+  <div id="banner" class="banner hidden"></div>
+
+  <main>
+    <!-- ① แผนที่ -->
+    <section id="tab-map" class="tab active">
+      <aside class="panel">
+        <div class="panel-header">
+          <h2>ชั้นข้อมูล</h2>
+          <select id="basemap" title="แผนที่พื้นหลัง">
+            <option value="osm">แผนที่ถนน</option>
+            <option value="imagery">ภาพดาวเทียม</option>
+          </select>
+        </div>
+
+        <details class="layer-card cat-amber" open>
+          <summary><span class="cat-dot amber"></span>โซนชุมชน</summary>
+          <div class="layer-body">
+            <label class="row"><input type="checkbox" id="zones-on" checked /> แสดงขอบเขต/หมุดชุมชน</label>
+            <label class="field-lbl">ระบายสีตาม
+              <select id="map-metric" class="full-select">
+                <option value="tier">ระดับความเร่งด่วน</option>
+                <option value="priority_score">คะแนนความเร่งด่วน (0–100)</option>
+                <option value="lst_mean">อุณหภูมิพื้นผิว LST (°C)</option>
+                <option value="ndvi_mean">ดัชนีพืชพรรณ NDVI</option>
+                <option value="builtup_pct">ความหนาแน่นอาคาร (%)</option>
+              </select>
+            </label>
+            <div class="legend" id="legend"></div>
+            <p class="note" id="comm-note">กำลังโหลดข้อมูลชุมชน…</p>
+          </div>
+        </details>
+
+        <details class="layer-card cat-coral" open>
+          <summary><span class="cat-dot coral"></span>อาคาร 3D</summary>
+          <div class="layer-body">
+            <div class="sub-title">
+              <label class="row"><input type="checkbox" id="bldg-on" checked /> แสดงตัวอาคาร</label>
+              <button id="bldg-tilt" class="mini-btn">มุมมองบน 2D</button>
+            </div>
+            <div class="legend">
+              <span class="legend-chip"><span class="sw" style="background:#fde68a"></span>1–2 ชั้น</span>
+              <span class="legend-chip"><span class="sw" style="background:#f97316"></span>3–5 ชั้น</span>
+              <span class="legend-chip"><span class="sw" style="background:#b91c1c"></span>6+ ชั้น</span>
+            </div>
+            <p class="note" id="bldg-note">กำลังโหลดอาคาร…</p>
+          </div>
+        </details>
+
+        <div class="layer-card cat-indigo list-card">
+          <div class="list-head">
+            <b>รายชื่อชุมชน</b><small id="comm-count"></small>
+          </div>
+          <input id="comm-search" class="search" type="search" placeholder="ค้นหารหัส / ชื่อชุมชน / เขต" />
+          <div id="tier-chips" class="chips">
+            <button data-tier="all" class="active">ทั้งหมด</button>
+            <button data-tier="high">สูง</button>
+            <button data-tier="moderate">ปานกลาง</button>
+            <button data-tier="low">ต่ำ</button>
+            <button data-tier="nodata">ไม่มีข้อมูล</button>
+          </div>
+          <ul id="comm-list" class="comm-list"></ul>
+        </div>
+      </aside>
+
+      <div class="map-stage">
+        <div id="map"></div>
+        <div class="map-tip">คลิก <b>ชุมชน</b> บนแผนที่หรือในรายชื่อ เพื่อดูรายละเอียด · คลิก <b>อาคาร</b> เพื่อดูจำนวนชั้น</div>
+
+        <aside id="detail-drawer" class="detail-drawer hidden" aria-label="รายละเอียดชุมชน">
+          <div id="drawer-head" class="drawer-head theme-teal">
+            <div>
+              <span id="drawer-badge" class="drawer-badge">รายละเอียดชุมชน</span>
+              <h3 id="drawer-title">—</h3>
+              <p id="drawer-sub">—</p>
+            </div>
+            <button id="drawer-close" class="drawer-close" title="ปิด">✕</button>
+          </div>
+          <div id="drawer-body" class="drawer-body"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ② จัดลำดับ -->
+    <section id="tab-rank" class="tab scroll">
+      <div class="stats-toolbar">
+        <div id="headline" class="headline">กำลังโหลด…</div>
+        <span class="note">คะแนนเทียบกันเฉพาะชุมชนในปี/ช่วงเวลา/รัศมีเดียวกัน</span>
+      </div>
+      <div id="kpis" class="cards"></div>
+      <div class="grid2">
+        <div class="card">
+          <h3>10 ชุมชนที่ควรแก้ไขก่อน <small>(แยกที่มาของคะแนน)</small></h3>
+          <div class="chart" id="c-top"></div>
+        </div>
+        <div class="card">
+          <h3>ความหนาแน่นอาคาร vs LST <small>(จุดใหญ่ = พื้นที่เขียวน้อย)</small></h3>
+          <div class="chart" id="c-scatter"></div>
+        </div>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <h3>
+          <span>ตารางชุมชน (เรียงจากควรแก้ก่อน → หลัง)</span>
+          <span class="filters">
+            <input id="tbl-search" type="search" placeholder="ค้นหา…" />
+            <select id="tbl-tier">
+              <option value="all">ทุกระดับ</option>
+              <option value="high">สูง</option>
+              <option value="moderate">ปานกลาง</option>
+              <option value="low">ต่ำ</option>
+              <option value="nodata">ไม่มีข้อมูล</option>
+            </select>
+          </span>
+        </h3>
+        <div class="table-scroll">
+          <table class="res-table">
+            <thead>
+              <tr><th>อันดับ</th><th>ชุมชน</th><th>ระดับ / คะแนน</th><th>LST</th><th>NDVI (พื้นที่เขียว)</th><th>อาคาร</th><th></th></tr>
+            </thead>
+            <tbody id="rank-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ③ วิธีคำนวณ -->
+    <section id="tab-method" class="tab scroll">
+      <div class="res-wrap">
+        <div class="res-hero">
+          <div>
+            <h2>จากภาพดาวเทียมสู่ "ชุมชนไหนควรแก้ก่อน"</h2>
+            <p>ข้อมูลทุกชิ้นบนหน้านี้ผ่าน pipeline บน AWS: ตรวจสอบคุณภาพ → จัดเก็บเป็นชั้น (raw → trusted → curated) →
+              คำนวณคะแนนด้วย Athena → เผยแพร่เป็นชั้น <code>serving/</code> ที่ API อ่าน</p>
+          </div>
+        </div>
+
+        <div class="pipeline-cards">
+          <div class="p-card">
+            <span class="step-num">1 · แหล่งข้อมูล (Google Earth Engine)</span>
+            <h4>3 ตัวแปร × 77 ชุมชน × 3 รัศมี × 13 ช่วงเวลา</h4>
+            <ul>
+              <li><b>LST</b> Landsat 8/9 C2 L2 (30 ม.) ตัดเมฆด้วย QA_PIXEL → ค่ามัธยฐานรายเดือน/ทั้งปี</li>
+              <li><b>NDVI</b> Sentinel-2 L2A (10 ม.) ตัดเมฆด้วย SCL → <code>green_ratio</code> = สัดส่วน NDVI &gt; 0.3</li>
+              <li><b>อาคาร</b> Google Open Buildings v3 (confidence ≥ 0.7) → <code>builtup_pct</code>, จำนวนหลัง</li>
+              <li><b>อาคาร 3D</b> building.shp (จำนวนชั้น/ความสูง) → GeoJSON ใช้แสดงผลเท่านั้น ไม่ได้ใช้คำนวณคะแนน</li>
+            </ul>
+          </div>
+          <div class="p-card">
+            <span class="step-num">2 · Data pipeline บน AWS</span>
+            <h4>S3 + Step Functions + Lambda + Glue/Athena</h4>
+            <ul>
+              <li>ไฟล์ใหม่ใน <code>incoming/</code> → EventBridge → Step Functions: check → ingest → validate → transform → verify → <b>publish</b></li>
+              <li>validate ตาม data contract v3: ไฟล์ซ้ำ/ชื่อผิด/คอลัมน์หาย/ค่านอกช่วง (เช่น LST &lt; 15°C จากเมฆ) → <code>quarantine/</code></li>
+              <li>trusted (Parquet) → MERGE → curated <code>community_metrics</code> (Iceberg) → verify → publish คำนวณคะแนนด้วย Athena → <code>serving/</code></li>
+            </ul>
+          </div>
+          <div class="p-card">
+            <span class="step-num">3 · Serving</span>
+            <h4>API Gateway + Lambda + S3 website</h4>
+            <ul>
+              <li>API อ่านไฟล์ที่คำนวณไว้แล้ว ไม่ยิง Athena ทุกครั้ง → ตอบเร็ว ไม่เสียค่าสแกนซ้ำ</li>
+              <li><code>/communities</code>, <code>/communities/{id}</code>, <code>/data/buildings.geojson</code></li>
+              <li>API: <code id="api-url">—</code></li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card res-section">
+          <h3>ดัชนีความเร่งด่วน (Heat Priority Index)</h3>
+          <div class="table-scroll">
+            <table class="res-table">
+              <thead><tr><th>ส่วนประกอบ</th><th>วิธีคำนวณ</th><th>ความหมาย</th></tr></thead>
+              <tbody>
+                <tr><td><b>ความร้อน</b></td><td><code>lst_pr = percent_rank(lst_mean)</code></td><td>ร้อนกว่าชุมชนอื่นกี่ %</td></tr>
+                <tr><td><b>ขาดพื้นที่เขียว</b></td><td><code>green_pr = percent_rank(−ndvi_mean)</code></td><td>NDVI ต่ำกว่าชุมชนอื่นกี่ %</td></tr>
+                <tr><td><b>อาคารหนาแน่น</b></td><td><code>dense_pr = percent_rank(builtup_pct)</code></td><td>หลังคาปกคลุมพื้นที่มากกว่าชุมชนอื่นกี่ %</td></tr>
+                <tr><td><b>คะแนนรวม</b></td><td><code>score = 100 × (lst_pr + green_pr + dense_pr) / 3</code></td><td>0–100 · ≥ 67 ควรแก้ก่อน · 33–67 เฝ้าระวัง · &lt; 33 ต่ำ</td></tr>
+                <tr><td><b>คุณภาพข้อมูล</b></td><td><code>valid_pixel_ratio ≥ 0.5</code> และ LST 15–70°C</td><td>เดือนที่เมฆบังจะไม่ถูกจัดอันดับ (แสดงเป็น "ไม่มีข้อมูล")</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="note">ใช้อันดับเปอร์เซ็นไทล์แทนค่าดิบเพื่อให้ 3 ตัวแปรที่หน่วยต่างกันเทียบกันได้ และไม่ถูกค่าผิดปกติดึง
+            น้ำหนักปรับได้ที่ <code>sql/serving/community_priority.sql</code> (CTE <code>scored</code>)
+            · เป็นดัชนีเชิงเปรียบเทียบเพื่อจัดลำดับ ไม่ใช่การวัดความเสี่ยงสุขภาพโดยตรง</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+
+</html>

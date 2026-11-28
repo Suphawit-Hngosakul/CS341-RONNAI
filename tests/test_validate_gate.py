@@ -3,8 +3,8 @@
 รัน:  pip install -r requirements-dev.txt
       python -m pytest tests -q
 
-ใช้ contracts/*.yaml และ gee/communities.csv ของจริงใน repo
-ข้อมูลจริง (data/gee_2026/*.csv) ไม่อยู่ใน repo ถ้าไม่มีไฟล์ test นั้นจะถูกข้าม
+ใช้ contracts/*.yaml (v3) และ gee/communities_voronoi.csv ของจริงใน repo
+ข้อมูลจริง (data/gee_2025/*.csv) ไม่อยู่ใน repo ถ้าไม่มีไฟล์ test นั้นจะถูกข้าม
 """
 import io
 import json
@@ -22,15 +22,16 @@ import ingest  # noqa: E402
 import validate_gate as gate  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
-DATA = ROOT / "data" / "gee_2026"
+DATA = ROOT / "data" / "gee_2025"
 CFG = {"s3": {"bucket": "cs341-ronnai-test", "prefixes": {}}}
+PERIODS = [f"{m:02d}" for m in range(1, 13)] + ["ANNUAL"]
 
-LST_HEADER = "community_id,buffer_m,year,lst_mean,lst_p90,valid_pixel_ratio,n_scenes,zone_type"
+LST_HEADER = "community_id,radius_m,period,year,lst_mean,lst_p90,valid_pixel_ratio,n_scenes,zone_type"
 GOOD_LST = [
-    "C0001,300,2026,48.2,50.1,1.0,11,polygon_r150",
-    "C0001,500,2026,47.9,49.8,1.0,11,polygon_r150",
-    "C0002,300,2026,46.3,49.6,1.0,11,polygon_r150",
-    "C0002,500,2026,46.0,49.1,1.0,11,polygon_r150",
+    "LS01,200,ANNUAL,2026,48.2,50.1,1.0,11,voronoi",
+    "LS01,300,ANNUAL,2026,47.9,49.8,1.0,11,voronoi",
+    "LS02,200,ANNUAL,2026,46.3,49.6,1.0,11,voronoi",
+    "LS02,300,ANNUAL,2026,46.0,49.1,1.0,11,voronoi",
 ]
 
 
@@ -66,20 +67,20 @@ def test_clean_file_passes():
 
 
 def test_standardize_bom_whitespace_and_header_names():
-    header = "﻿ Community_ID ,buffer_m,year,LST_mean,lst_p90,valid pixel ratio,n_scenes,zone_type"
-    rows = ["  C0001 , 300 ,2026, 48.2 ,50.1,1.0,11,polygon_r150", *GOOD_LST[1:]]
+    header = "﻿ Community_ID ,radius_m,period,year,LST_mean,lst_p90,valid pixel ratio,n_scenes,zone_type"
+    rows = ["  LS01 , 200 ,ANNUAL,2026, 48.2 ,50.1,1.0,11,voronoi", *GOOD_LST[1:]]
     r = run("lst", csv(header, rows))
     assert r.report["status"] == "PASSED", r.report
-    assert r.trusted.loc[0, "community_id"] == "C0001"
-    assert r.trusted.loc[0, "buffer_m"] == 300
+    assert r.trusted.loc[0, "community_id"] == "LS01"
+    assert r.trusted.loc[0, "radius_m"] == 200 and r.trusted.loc[0, "period"] == "ANNUAL"
     std = r.report["standardized"]
     assert std["normalize_column_names"] >= 3 and std["trim_whitespace"] >= 3
 
 
 def test_building_count_float_string_becomes_int():
-    header = "community_id,buffer_m,year,builtup_pct,building_count,zone_type"
-    r = run("buildings", csv(header, ["C0001,300,2026,36.3,751.0,polygon_r150", "C0001,500,2026,30.1,,polygon_r150",
-                                      "C0002,300,2026,27.6,0.0,polygon_r150"]))
+    header = "community_id,radius_m,period,year,builtup_pct,building_count,zone_type"
+    r = run("buildings", csv(header, ["LS01,200,ANNUAL,2026,36.3,751.0,voronoi", "LS01,300,ANNUAL,2026,30.1,,voronoi",
+                                      "LS02,200,ANNUAL,2026,27.6,0.0,voronoi"]))
     assert r.report["passed"] == 3
     assert str(r.trusted["building_count"].dtype) == "Int64"
     assert r.trusted["building_count"].tolist()[0] == 751
@@ -90,8 +91,8 @@ def test_building_count_float_string_becomes_int():
 
 
 def test_non_integral_int_is_blocked():
-    header = "community_id,buffer_m,year,builtup_pct,building_count,zone_type"
-    r = run("buildings", csv(header, ["C0001,300,2026,36.3,751.5,polygon_r150", "C0002,300,2026,27.6,509,polygon_r150"]))
+    header = "community_id,radius_m,period,year,builtup_pct,building_count,zone_type"
+    r = run("buildings", csv(header, ["LS01,200,ANNUAL,2026,36.3,751.5,voronoi", "LS02,200,ANNUAL,2026,27.6,509,voronoi"]))
     assert rules(r) == {"building_count is int": 1}
     assert r.report["passed"] == 1
 
@@ -99,25 +100,26 @@ def test_non_integral_int_is_blocked():
 # ---------------------------------------------------------------- BLOCK แถว
 
 def test_lst_120_goes_to_quarantine():
-    rows = [*GOOD_LST, "C0014,300,2026,120.4,121.0,1.0,11,polygon_r150"]
+    rows = [*GOOD_LST, "LS14,200,ANNUAL,2026,120.4,121.0,1.0,11,voronoi"]
     r = run("lst", csv(LST_HEADER, rows))
     assert r.report["status"] == "PARTIAL"
     assert rules(r) == {"lst_mean between 15 and 70": 1, "lst_p90 between 15 and 70": 1}
     v = r.report["violations"][0]
-    assert v["example"]["community_id"] == "C0014" and v["example"]["lst_mean"] == 120.4
+    assert v["example"]["community_id"] == "LS14" and v["example"]["lst_mean"] == 120.4
     assert r.report["quarantined"] == 1           # แถวเดียวผิด 2 กฎ นับเป็น 1 แถว
     assert r.quarantined.loc[0, "_violations"] == "lst_mean between 15 and 70; lst_p90 between 15 and 70"
     assert_no_rows_lost(r)
 
 
 @pytest.mark.parametrize("row, rule", [
-    ("C9999,300,2026,48.2,50.1,1.0,11,polygon_r150", "community_id in master list"),
-    ("C0003,400,2026,48.2,50.1,1.0,11,polygon_r150", "buffer_m in [300, 500]"),
-    ("C0003,300,2026,abc,50.1,1.0,11,polygon_r150", "lst_mean is float"),
-    ("C0003,300,2026,,50.1,1.0,11,polygon_r150", "lst_mean not null"),
-    ("C0003,300,2026,48.2,50.1,1.5,11,polygon_r150", "valid_pixel_ratio between 0 and 1"),
-    ("C0003,300,2026,48.2,50.1,1.0,-1,polygon_r150", "n_scenes >= 0"),
-    ("C0003,300,2025,48.2,50.1,1.0,11,polygon_r150", "year == 2026"),
+    ("LS99,200,ANNUAL,2026,48.2,50.1,1.0,11,voronoi", "community_id in master list"),
+    ("LS03,400,ANNUAL,2026,48.2,50.1,1.0,11,voronoi", "radius_m in [150, 200, 300]"),
+    ("LS03,200,ANNUAL,2026,abc,50.1,1.0,11,voronoi", "lst_mean is float"),
+    ("LS03,200,13,2026,48.2,50.1,1.0,11,voronoi", "period in " + str(PERIODS)),
+    ("LS03,200,ANNUAL,2026,48.2,50.1,1.0,11,polygon_r150", "zone_type in ['voronoi']"),
+    ("LS03,200,ANNUAL,2026,48.2,50.1,1.5,11,voronoi", "valid_pixel_ratio between 0 and 1"),
+    ("LS03,200,ANNUAL,2026,48.2,50.1,1.0,-1,voronoi", "n_scenes >= 0"),
+    ("LS03,200,ANNUAL,2025,48.2,50.1,1.0,11,voronoi", "year == 2026"),
 ])
 def test_block_rules(row, rule):
     r = run("lst", csv(LST_HEADER, [*GOOD_LST, row]))
@@ -127,23 +129,32 @@ def test_block_rules(row, rule):
 
 
 def test_duplicate_key_quarantines_all_copies():
-    rows = [*GOOD_LST, "C0001,300,2026,40.0,45.0,1.0,11,polygon_r150"]
+    rows = [*GOOD_LST, "LS01,200,ANNUAL,2026,40.0,45.0,1.0,11,voronoi"]
     r = run("lst", csv(LST_HEADER, rows))
-    assert rules(r) == {"unique key (community_id, buffer_m, year)": 2}
+    assert rules(r) == {"unique key (community_id, radius_m, period, year)": 2}
     assert r.report["passed"] == 3
     assert_no_rows_lost(r)
 
 
 def test_ndvi_out_of_range():
-    header = "community_id,buffer_m,year,ndvi_mean,green_ratio,valid_pixel_ratio,n_scenes,zone_type"
-    r = run("ndvi", csv(header, ["C0001,300,2026,0.2,0.24,1.0,23,polygon_r150", "C0002,300,2026,1.7,0.4,1.0,23,polygon_r150"]))
+    header = "community_id,radius_m,period,year,ndvi_mean,green_ratio,valid_pixel_ratio,n_scenes,zone_type"
+    r = run("ndvi", csv(header, ["LS01,200,ANNUAL,2026,0.2,0.24,1.0,23,voronoi", "LS02,200,ANNUAL,2026,1.7,0.4,1.0,23,voronoi"]))
     assert rules(r) == {"ndvi_mean between -1 and 1": 1}
 
 
 # ---------------------------------------------------------------- WARN
 
+def test_cloudy_month_with_empty_lst_passes_with_warning():
+    """v3: เดือนที่เมฆบังทั้งโซน GEE ให้ lst_mean ว่าง -> ผ่านเข้า trusted (เป็น NULL) แต่ WARN"""
+    r = run("lst", csv(LST_HEADER, [*GOOD_LST, "LS03,200,06,2026,,,0.0,4,voronoi"]))
+    assert r.report["quarantined"] == 0 and r.report["passed"] == 5
+    warns = {w["rule"] for w in r.report["warnings"]}
+    assert "lst_mean not null" in warns
+    assert r.trusted["period"].tolist()[-1] == "06"          # เลข 0 นำหน้าไม่หาย
+
+
 def test_low_valid_pixel_ratio_is_warn_only():
-    r = run("lst", csv(LST_HEADER, [*GOOD_LST, "C0003,300,2026,48.2,50.1,0.2,11,polygon_r150"]))
+    r = run("lst", csv(LST_HEADER, [*GOOD_LST, "LS03,200,ANNUAL,2026,48.2,50.1,0.2,11,voronoi"]))
     assert r.report["quarantined"] == 0 and r.report["passed"] == 5
     assert r.report["warnings"][0]["rule"] == "valid_pixel_ratio >= 0.3"
 
@@ -178,19 +189,19 @@ def gate_local(tmp_path, source, data, batch_id, name="f.csv"):
 
 
 def test_demo_bad_file_end_to_end(tmp_path):
-    """ไฟล์ที่ตั้งใจให้ผิด (ใช้ตอน demo): LST = 120.4, ชุมชนไม่มีจริง, buffer 400"""
+    """ไฟล์ที่ตั้งใจให้ผิด (ใช้ตอน demo): LST = 120.4, ชุมชนไม่มีจริง, รัศมี 400"""
     data = (FIXTURES / "lst_2026_bad_demo.csv").read_bytes()
     store, rep = gate_local(tmp_path, "lst", data, "lst_2026_20261111T1200")
     assert rep["total_rows"] == 74 and rep["passed"] == 71 and rep["quarantined"] == 3
     assert {v["rule"] for v in rep["violations"]} == {
-        "lst_mean between 15 and 70", "community_id in master list", "buffer_m in [300, 500]"}
+        "lst_mean between 15 and 70", "community_id in master list", "radius_m in [150, 200, 300]"}
     assert rep["standardized"]["trim_whitespace"] == 1
 
     qdir = tmp_path / "lake" / "quarantine" / "lst" / "lst_2026_20261111T1200"
     report = json.loads((qdir / "report.json").read_text(encoding="utf-8"))
     assert report["quarantined"] == 3
     ex = next(v for v in report["violations"] if v["rule"].startswith("lst_mean"))["example"]
-    assert ex["community_id"] == "C0014" and ex["lst_mean"] == 120.4
+    assert ex["community_id"] == "LS14" and ex["lst_mean"] == 120.4
     bad = pd.read_csv(qdir / "rows.csv")
     assert len(bad) == 3 and 120.4 in bad["lst_mean"].tolist()
 
@@ -228,25 +239,31 @@ def test_trusted_upsert_is_idempotent_and_keeps_last_good(tmp_path):
     gate_local(tmp_path, "lst", csv(LST_HEADER, GOOD_LST), "b2")   # รันซ้ำ: ไม่เกิดแถวซ้ำ
     tpath = tmp_path / "lake" / "trusted" / "lst" / "year=2026" / "lst.parquet"
     assert len(pd.read_parquet(tpath)) == 4
-    # batch ใหม่: C0001/300 ผิด -> ค่าเดิมใน trusted ยังอยู่, C0002/300 ถูกแก้ค่า
-    gate_local(tmp_path, "lst", csv(LST_HEADER, ["C0001,300,2026,120,50,1.0,11,polygon_r150",
-                                                 "C0002,300,2026,44.4,49.6,1.0,11,polygon_r150"]), "b3")
-    t = pd.read_parquet(tpath).set_index(["community_id", "buffer_m"])
+    # batch ใหม่: LS01/200 ผิด -> ค่าเดิมใน trusted ยังอยู่, LS02/200 ถูกแก้ค่า
+    gate_local(tmp_path, "lst", csv(LST_HEADER, ["LS01,200,ANNUAL,2026,120,50,1.0,11,voronoi",
+                                                 "LS02,200,ANNUAL,2026,44.4,49.6,1.0,11,voronoi"]), "b3")
+    t = pd.read_parquet(tpath).set_index(["community_id", "radius_m"])
     assert len(t) == 4
-    assert t.loc[("C0001", 300), "lst_mean"] == 48.2
-    assert t.loc[("C0002", 300), "lst_mean"] == 44.4 and t.loc[("C0002", 300), "batch_id"] == "b3"
+    assert t.loc[("LS01", 200), "lst_mean"] == 48.2
+    assert t.loc[("LS02", 200), "lst_mean"] == 44.4 and t.loc[("LS02", 200), "batch_id"] == "b3"
 
 
 # ---------------------------------------------------------------- ข้อมูลจริง 3 แหล่ง
 
-@pytest.mark.parametrize("source", ["lst", "ndvi", "buildings"])
-def test_real_data_passes(tmp_path, source):
-    path = DATA / f"{source}_2026.csv"
+@pytest.mark.parametrize("source, rows", [("lst", 3003), ("ndvi", 3003), ("buildings", 231)])
+def test_real_data_passes(tmp_path, source, rows):
+    """ข้อมูลจริง v3: 77 ชุมชน × 3 รัศมี × 13 ช่วงเวลา (อาคารมีแค่ ANNUAL)"""
+    path = DATA / f"{source}_2025.csv"
     if not path.exists():
         pytest.skip(f"ไม่มี {path} (ข้อมูลจริงไม่อยู่ใน repo)")
-    _, rep = gate_local(tmp_path, source, path.read_bytes(), f"{source}_2026_20261111T1200")
-    assert rep["passed"] + rep["quarantined"] == rep["total_rows"] == 72
-    assert rep["quarantined"] == 0, rep["violations"]
+    store = gate.LocalStore(tmp_path / "lake")
+    rep = gate.gate_batch(store, {}, source=source, year=2025, batch_id=f"{source}_2025_20261111T1200",
+                          data=path.read_bytes(), file_name=path.name, log_dir=tmp_path / "logs")
+    assert rep["passed"] + rep["quarantined"] == rep["total_rows"] == rows
+    if source == "lst":       # เดือนฝนบางโซนได้ LST < 15°C (เมฆหลงเหลือ) -> ถูกกักรายแถว ไม่ใช่ทั้ง batch
+        assert {v["rule"] for v in rep["violations"]} <= {"lst_mean between 15 and 70", "lst_p90 between 15 and 70"}
+    else:
+        assert rep["quarantined"] == 0, rep["violations"]
 
 
 # ---------------------------------------------------------------- S3 (moto) + CLI
@@ -299,15 +316,15 @@ def test_cli_local_mode(tmp_path):
 def test_point_version_file_without_zone_type_is_blocked():
     """ไฟล์ CSV เวอร์ชันจุดเดิม (ก่อน #33 ไม่มีคอลัมน์ zone_type) ต้องถูกกักทั้ง batch"""
     header = LST_HEADER.replace(",zone_type", "")
-    rows = [g.replace(",polygon_r150", "") for g in GOOD_LST]
+    rows = [g.replace(",voronoi", "") for g in GOOD_LST]
     r = run("lst", csv(header, rows))
     assert r.blocked_batch and r.report["status"] == "BATCH_BLOCKED"
     assert "zone_type" in r.report["violations"][0]["detail"]
 
 
 def test_wrong_zone_type_row_goes_to_quarantine():
-    r = run("lst", csv(LST_HEADER, [*GOOD_LST, "C0003,300,2026,48.2,50.1,1.0,11,point"]))
+    r = run("lst", csv(LST_HEADER, [*GOOD_LST, "LS03,200,ANNUAL,2026,48.2,50.1,1.0,11,point"]))
     assert r.report["status"] == "PARTIAL"
-    assert rules(r) == {"zone_type in ['polygon_r150']": 1}
-    assert set(r.trusted["zone_type"]) == {"polygon_r150"}
+    assert rules(r) == {"zone_type in ['voronoi']": 1}
+    assert set(r.trusted["zone_type"]) == {"voronoi"}
     assert_no_rows_lost(r)

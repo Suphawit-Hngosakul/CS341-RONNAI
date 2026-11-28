@@ -3,18 +3,22 @@
 คำสั่งหลักคือ `infra/ronnai_aws.sh` ใช้กับ **AWS Academy Learner Lab** รันซ้ำได้ทุกคำสั่ง (ของที่มีแล้วจะข้าม/อัปเดต ไม่สร้างซ้ำ)
 
 ```bash
-./infra/ronnai_aws.sh all       # คำสั่งเดียวตั้งแต่บัญชีว่าง: setup -> deploy -> view -> run
+./infra/ronnai_aws.sh all       # คำสั่งเดียวตั้งแต่บัญชีว่าง: setup -> deploy -> view -> run -> api -> web
 ```
 
 | คำสั่ง | ทำอะไร |
 |---|---|
 | `setup` | S3 bucket + 6 zones, Glue DB 2 อัน, Athena workgroup, `config/settings.yaml` |
 | `verify` | ตรวจว่าของจาก `setup` ครบ + รัน `SELECT 1` ใน Athena |
-| `deploy` | ตาราง trusted ใน Glue, Lambda 7 ตัว, state machine `ronnai-pipeline`, กฎ EventBridge (ไฟล์ใหม่ใน `incoming/` -> เริ่ม execution) |
+| `deploy` | ตาราง trusted ใน Glue (ตาราง v2 ที่มี `buffer_m` ถูก DROP แล้วสร้างใหม่ให้เอง), Lambda 9 ตัว, state machine `ronnai-pipeline`, กฎ EventBridge (ไฟล์ใหม่ใน `incoming/` -> เริ่ม execution) |
 | `view` | ตาราง curated (ถ้ายังไม่มี) + view curated_* จาก `sql/views/heat_vs_green.sql` |
 | `run` | อัปโหลด `data/gee_<YEAR>/` ทั้ง 3 แหล่งเข้า `incoming/` รอ execution จบ แล้วสรุปขั้นที่แต่ละ execution ผ่าน |
-| `all` | `setup` -> `deploy` -> `view` -> `run` |
-| `destroy` | ลบทุกอย่าง (กฎ EventBridge, state machine, Lambda, workgroup, Glue, bucket) ต้องพิมพ์ชื่อ bucket ยืนยัน **ข้อมูลหายถาวร** (ชื่อเดิม `teardown` ใช้ได้) |
+| `api` | อัป GeoJSON อ้างอิง -> `raw/reference/`, HTTP API `ronnai-api` (CORS เปิด) -> Lambda `ronnai-api`, publish `serving/`, เก็บ URL ที่ `config/endpoints.env` + `s3://<bucket>/config/endpoints.json` |
+| `publish` | สร้าง `serving/` ใหม่ทันที (ปกติขั้น PublishServing ทำให้เองทุกครั้งที่ pipeline ผ่าน) ใช้หลังเปลี่ยนไฟล์ GeoJSON |
+| `web` | build `dashboard/` + เขียน `config.json` (URL ของ API) -> bucket เว็บ `cs341-ronnai-web-<account_id>` (static website) |
+| `endpoints` | แสดง URL ของ API และเว็บ |
+| `all` | `setup` -> `deploy` -> `view` -> `run` -> `api` -> `web` |
+| `destroy` | ลบทุกอย่าง (กฎ EventBridge, state machine, Lambda, HTTP API, workgroup, Glue, bucket ข้อมูล + bucket เว็บ) ต้องพิมพ์ชื่อ bucket ยืนยัน **ข้อมูลหายถาวร** (ชื่อเดิม `teardown` ใช้ได้) |
 
 `ronnai_aws.ps1` (PowerShell) ยังมีแค่ `setup` / `verify` / `teardown` ส่วน `deploy` / `run` / `all` ใช้ได้จาก `.sh` เท่านั้น
 
@@ -24,7 +28,7 @@
 |---|---|
 | **Git Bash บน Windows** | ใช้ได้ สคริปต์แปลง path ให้ `aws.exe` เอง **ห้ามรันจาก PowerShell** (`./infra/ronnai_aws.sh` ใน PowerShell จะเปิดไฟล์ด้วยโปรแกรมอื่นแล้วจบเงียบ ๆ) ถ้าอยู่ใน PowerShell ให้ใช้ `& "C:\Program Files\Git\bin\bash.exe" infra/ronnai_aws.sh all` |
 | macOS / Linux | ใช้ได้ |
-| Terminal ของ Learner Lab / CloudShell | ใช้ได้ ไม่ต้องคัดลอก credentials (ต้อง clone repo และวางไฟล์ `data/gee_2026/` เอง) |
+| Terminal ของ Learner Lab / CloudShell | ใช้ได้ ไม่ต้องคัดลอก credentials (ต้อง clone repo และวางไฟล์ `data/gee_2025/` เอง) |
 
 ต้องมี: AWS CLI v2 (`aws --version`), Python 3.8+ ที่มี pip (ใช้แพ็ก Lambda และแยกไฟล์ SQL)
 
@@ -44,11 +48,14 @@
 | Athena workgroup | `ronnai-wg` | setup | จำกัดสแกน 1 GB ต่อ query, engine v3 (Iceberg) |
 | Glue table | `ronnai_trusted.{lst,ndvi,buildings}` | deploy | จาก `sql/glue_trusted.sql` |
 | Lambda | `ronnai-start-pipeline` | deploy | รับ event จาก EventBridge แล้วเรียก `StartExecution` |
-| Lambda | `ronnai-{check,ingest,validate,transform,verify}-batch` | deploy | 5 ขั้นของ state machine (validate memory 2 GB) |
+| Lambda | `ronnai-{check,ingest,validate,transform,verify,publish}-batch` | deploy | 6 ขั้นของ state machine (validate memory 2 GB) |
+| Lambda | `ronnai-api` | deploy | API ของหน้าเว็บ อ่าน `serving/` อย่างเดียว |
+| API Gateway | HTTP API `ronnai-api` | api | route `$default` -> Lambda `ronnai-api`, CORS เปิด, stage `$default` auto-deploy |
+| S3 bucket | `cs341-ronnai-web-<account_id>` | web | static website hosting เฉพาะไฟล์ใน `dashboard/dist` (อ่านได้สาธารณะ) |
 | Lambda layer | `AWSSDKPandas-Python312` (ของ AWS ไม่ได้สร้างใหม่) | deploy | แนบให้ `validate-batch` ได้ pandas + pyarrow โดยไม่ต้องแพ็กเอง |
 | Step Functions | `ronnai-pipeline` | deploy | นิยามใน `state_machine.asl.json` (STANDARD) |
 | EventBridge rule | `ronnai-incoming-csv` | deploy | S3 Object Created ใต้ `incoming/` -> `ronnai-start-pipeline` |
-| Glue table / view | `ronnai_curated.community_heat` + view curated_* | view | จาก `sql/curated_merge.sql` บล็อก [1] และ `sql/views/heat_vs_green.sql` |
+| Glue table / view | `ronnai_curated.community_metrics` (v3) + view curated_* | view | จาก `sql/curated_merge.sql` บล็อก [1] และ `sql/views/heat_vs_green.sql` |
 
 ไม่มีการสร้าง IAM role ทุกอย่างใช้ `LabRole` ของ lab
 
@@ -72,6 +79,7 @@
 | `BatchBlocked` | ไฟล์เสียทั้งไฟล์ (คอลัมน์หาย ไฟล์ว่าง) เก็บใน `quarantine/` ไม่แตะ trusted |
 | `ZoneMismatch` | trusted ของปีนั้นมี `zone_type` ไม่ตรงกันระหว่าง 3 แหล่ง (เช่นแถวเวอร์ชันจุดเดิมค้าง) ไม่ MERGE ให้อัปไฟล์ polygon ใหม่ครบ 3 แหล่ง |
 | `VerifyFailed` | curated ไม่ผ่าน (จำนวนแถว / key ซ้ำ / coverage / `zone_type` ปน) |
+| `PublishFailed` | curated ผ่านแล้วแต่สร้าง `serving/` ไม่ได้ ดู error ของ PublishServing แล้วรัน `./infra/ronnai_aws.sh publish` |
 | `PipelineFailed` | Lambda error หลัง retry ดู error ในกราฟของ execution |
 
 ดูทีละขั้น: Step Functions console -> `ronnai-pipeline` -> เลือก execution -> **Graph view**
@@ -80,10 +88,10 @@
 ## ปรับค่าด้วย env var
 
 ```bash
-YEAR=2026 RUN_WAIT_SEC=900 ./infra/ronnai_aws.sh run
+YEAR=2025 RUN_WAIT_SEC=900 ./infra/ronnai_aws.sh run
 BUCKET=cs341-ronnai-team SCAN_LIMIT_MB=512 ./infra/ronnai_aws.sh setup
 ```
-ตัวแปรทั้งหมด (ค่าเริ่มต้น): `REGION` (us-east-1), `BUCKET` (cs341-ronnai-<account>), `WORKGROUP` (ronnai-wg), `DB_TRUSTED`, `DB_CURATED`, `SCAN_LIMIT_MB` (1024), `ROLE_ARN` (LabRole), `NAME_PREFIX` (ronnai), `SFN_NAME` (<NAME_PREFIX>-pipeline), `YEAR` (2026), `RUN_WAIT_SEC` (900), `TRIGGER_WARMUP_SEC` (60), `PANDAS_LAYER_ARN` (AWSSDKPandas-Python312:32, `none` = แพ็กเอง), `AWS_PROFILE_NAME`
+ตัวแปรทั้งหมด (ค่าเริ่มต้น): `REGION` (us-east-1), `BUCKET` (cs341-ronnai-<account>), `WORKGROUP` (ronnai-wg), `DB_TRUSTED`, `DB_CURATED`, `SCAN_LIMIT_MB` (1024), `ROLE_ARN` (LabRole), `NAME_PREFIX` (ronnai), `SFN_NAME` (<NAME_PREFIX>-pipeline), `YEAR` (2025), `RUN_WAIT_SEC` (900), `API_NAME` (<NAME_PREFIX>-api), `WEB_DIR` (dashboard), `WEB_BUCKET` (cs341-ronnai-web-<account>), `WEB_SKIP_BUILD` (0), `TRIGGER_WARMUP_SEC` (60), `PANDAS_LAYER_ARN` (AWSSDKPandas-Python312:32, `none` = แพ็กเอง), `AWS_PROFILE_NAME`
 
 ## โครงไฟล์
 
@@ -120,7 +128,12 @@ Learner Lab ของแต่ละคนเป็น AWS account แยกก�
 | `ไม่พบ state machine ... รัน deploy ก่อน` | รัน `./infra/ronnai_aws.sh deploy` (หรือ `all`) |
 | `[WARN] ตั้ง public access block / lifecycle ไม่ได้` | Learner Lab บางรุ่นไม่ให้สิทธิ์ ข้ามได้ |
 | `Bytes scanned limit was exceeded` | query สแกนเกิน limit ให้กรองให้แคบลง หรือ `SCAN_LIMIT_MB=...` แล้วรัน `setup` ใหม่ |
-| `BatchBlocked` ด้วย `ไม่มีคอลัมน์ ['zone_type']` | เป็นไฟล์ CSV เวอร์ชันจุดเดิม export ใหม่จาก `gee/ronnai_community_zonal.js` (เวอร์ชัน polygon) |
+| `BatchBlocked` ด้วย `ไม่มีคอลัมน์ ['radius_m', 'period']` | เป็นไฟล์ CSV v2 (buffer_m 300/500) contract v3 รับเฉพาะเวอร์ชัน Voronoi รายเดือน export ใหม่จาก `gee/ronnai_community_zonal.js` |
+| `community_id in master list` ถูกกัก | รหัสชุมชนไม่อยู่ใน `gee/communities_voronoi.csv` (v3 ใช้ LS01–LS77 ไม่ใช่ C0001–C0036) |
+| แถว LST ถูกกัก `lst_mean between 15 and 70` (~14 แถว) | ปกติ: เดือนฝนบางโซนได้ 8–14°C จากเมฆที่หลงเหลือ แถว NDVI/อาคารของ key นั้นยังเข้า curated (LST เป็น NULL) |
+| เว็บขึ้น 403 | Learner Lab บางรุ่นบล็อก public bucket ระดับ account ดู `[WARN]` ตอนรัน `web` |
+| เว็บขึ้น "เชื่อมต่อ API ไม่ได้" | lab หมดเวลา (API/Lambda ใช้ไม่ได้ตอนปิด lab) หรือ `config.json` ชี้ API เก่า รัน `./infra/ronnai_aws.sh web` ใหม่ |
+| API `/meta` ได้ 503 | `serving/` ยังว่าง: pipeline ยังไม่ผ่านครบ 3 แหล่ง หรือรัน `./infra/ronnai_aws.sh publish` |
 | `TransformCurated` error `zone_type` / `COLUMN_NOT_FOUND` ในบัญชีที่ deploy ก่อน #33 | ตาราง trusted/curated เดิมไม่มีคอลัมน์ `zone_type` ใน Athena รัน `DROP TABLE ronnai_trusted.lst` (ndvi, buildings) และ `DROP TABLE ronnai_curated.community_heat` แล้วลบ `s3://<bucket>/trusted/` กับ `curated/community_heat/` จากนั้น `deploy` + `run` ใหม่ (lab ใหม่ไม่ต้องทำ) |
-| `ไม่พบ data/gee_2026/...` | วางไฟล์ CSV 3 ไฟล์ไว้ใน `data/gee_2026/` (ไม่อยู่ใน git) หรือตั้ง `YEAR=` |
+| `ไม่พบ data/gee_2025/...` | วางไฟล์ CSV 3 ไฟล์ไว้ใน `data/gee_2025/` (ไม่อยู่ใน git) หรือตั้ง `YEAR=` |
 | ภาษาไทยเป็นตัวอ่านไม่ออก | ใช้ Windows Terminal หรือ `chcp 65001` |

@@ -47,7 +47,7 @@ build_packages() {
   [[ -d "$REPO_DIR/function" && -d "$REPO_DIR/jobs" && -d "$REPO_DIR/contracts" ]] \
     || die "ไม่พบโฟลเดอร์ function/ jobs/ contracts/ ใน $REPO_DIR (ต้องรันจาก repo)"
   local f
-  for f in gee/communities.csv sql/curated_merge.sql \
+  for f in gee/communities_voronoi.csv sql/curated_merge.sql sql/serving/community_priority.sql \
            jobs/ingest.py jobs/validate_gate.py jobs/verify_curated.py; do
     [[ -f "$REPO_DIR/$f" ]] || die "ไม่พบ $f"
   done
@@ -65,12 +65,13 @@ build_packages() {
     [[ "$kind" == heavy && -n "$LAYER" ]] && kind=light                  # pandas มาจาก layer แล้ว
     [[ -f "$REPO_DIR/function/$dir/lambda_function.py" ]] || die "ไม่พบ function/$dir/lambda_function.py"
     b="$TMP_DIR/bundle-$name"
-    mkdir -p "$b/contracts" "$b/gee" "$b/sql"
+    mkdir -p "$b/contracts" "$b/gee" "$b/sql/serving"
     cp -R "$TMP_DIR/$kind/." "$b/"
     cp "$REPO_DIR/function/$dir/lambda_function.py" "$b/"
     cp "$REPO_DIR"/jobs/ingest.py "$REPO_DIR"/jobs/validate_gate.py "$REPO_DIR"/jobs/verify_curated.py "$b/"
     cp "$REPO_DIR"/contracts/*.yaml "$b/contracts/"
-    cp "$REPO_DIR/gee/communities.csv" "$b/gee/"
+    cp "$REPO_DIR"/gee/*.csv "$b/gee/"                                  # master list ของ contract (v3: communities_voronoi.csv)
+    cp "$REPO_DIR"/sql/serving/*.sql "$b/sql/serving/"                  # publish-batch: คะแนนความเร่งด่วน
     sed -E "s/cs341-ronnai-[0-9]+/$BUCKET/g" "$REPO_DIR/sql/curated_merge.sql" >"$b/sql/curated_merge.sql"   # LOCATION = bucket ของบัญชีนี้
     "$PY" -c 'import shutil, sys; shutil.make_archive(sys.argv[2], "zip", sys.argv[1])' "$b" "$TMP_DIR/zips/$name"
     ok "$NAME_PREFIX-$name  ($(du -sk "$TMP_DIR/zips/$name.zip" | awk '{printf "%.1f", $1/1024}') MB zip)"
@@ -78,7 +79,7 @@ build_packages() {
 }
 
 deploy_lambdas() {
-  step "Lambda 7 ตัว (start-pipeline + 5 ขั้นของ state machine + quarantine-file)"
+  step "Lambda ${#FUNCS[@]} ตัว (start-pipeline + 6 ขั้นของ state machine + quarantine-file + api)"
   local spec name dir to mem kind fn key envs zip
   local -a code_new code_upd layers
   envs="Variables={BUCKET=$BUCKET,ATHENA_WORKGROUP=$WORKGROUP,CURATED_DB=$DB_CURATED,TRUSTED_DB=$DB_TRUSTED,STATE_MACHINE_ARN=$(sfn_arn)}"
@@ -174,11 +175,25 @@ enable_trigger() {
   for r in "${OLD_CHAIN_RULES[@]}"; do delete_rule "$NAME_PREFIX-$r"; done
 }
 
+drop_old_trusted_tables() {   # v3: ตาราง trusted แบบ v2 (มี buffer_m) ต้อง DROP ก่อน CREATE ใหม่ (ลบแค่ใน Glue ไฟล์ใน S3 อยู่ครบ)
+  local s cols
+  for s in lst ndvi buildings; do
+    cols="$(aws_ glue get-table --database-name "$DB_TRUSTED" --name "$s" \
+      --query 'Table.StorageDescriptor.Columns[].Name' --output text 2>/dev/null | tr -d '\r' || true)"
+    if [[ " $cols " == *" buffer_m "* || ( -n "$cols" && " $cols " != *" period "* ) ]]; then
+      aws_ glue delete-table --database-name "$DB_TRUSTED" --name "$s" >/dev/null \
+        && warn "ลบตาราง $DB_TRUSTED.$s แบบ v2 (buffer_m) แล้วสร้างใหม่เป็น v3 (radius_m + period) ข้อมูลใน S3 ไม่ถูกลบ" \
+        || warn "ลบตาราง $DB_TRUSTED.$s แบบ v2 ไม่ได้ ให้ DROP TABLE เองใน Athena"
+    fi
+  done
+}
+
 create_trusted_tables() {   # CREATE EXTERNAL TABLE + MSCK REPAIR จาก glue_trusted.sql (แทนชื่อ bucket ให้ตรงบัญชี)
   step "ตาราง trusted (Glue) จาก $TRUSTED_SQL"
   if [[ ! -f "$REPO_DIR/$TRUSTED_SQL" ]]; then
     warn "ไม่พบ $TRUSTED_SQL ข้ามขั้นนี้ (ตั้ง TRUSTED_SQL=... ได้) — ต้องสร้างตาราง trusted เองก่อน Lambda จะ MERGE ได้"; return 0
   fi
+  drop_old_trusted_tables
   mkdir -p "$TMP_DIR/trusted"
   "$PY" "$SQL_SPLIT" statements "$REPO_DIR/$TRUSTED_SQL" "$TMP_DIR/trusted" --keep CREATE MSCK >/dev/null \
     || { warn "แยก SQL ไม่สำเร็จ ข้ามขั้นนี้"; return 0; }   # เอาเฉพาะ CREATE (ตาราง) และ MSCK (โหลด partition) ข้าม SELECT ตรวจผล
@@ -204,9 +219,10 @@ deploy() {
   step "เสร็จเรียบร้อย"
   printf '%s\n' \
     "  Flow อัตโนมัติ: incoming/<source>_<year>.csv -> Step Functions $(sfn_arn)" \
-    "                  CheckBatch -> IngestBatch -> ValidateBatch -> TransformCurated -> VerifyCurated" \
+    "                  CheckBatch -> IngestBatch -> ValidateBatch -> TransformCurated -> VerifyCurated -> PublishServing" \
     "  ต่อด้วย: ./infra/ronnai_aws.sh view   (สร้างตาราง curated + view curated_*)" \
     "  รันทั้ง pipeline: ./infra/ronnai_aws.sh run   (อัปโหลด data/gee_$YEAR/ ทั้ง 3 แหล่ง แล้วรอดูผลแต่ละขั้น)" \
+    "  API + เว็บ: ./infra/ronnai_aws.sh api แล้ว ./infra/ronnai_aws.sh web" \
     "  ไฟล์ซ้ำ (เคยสำเร็จแล้ว) จะถูกย้ายไป s3://$BUCKET/quarantine/duplicate/ (โดย $NAME_PREFIX-quarantine-file) และ execution จบที่ AlreadyProcessed" \
     "  ไฟล์ชื่อผิด/ไม่มี contract จะถูกย้ายไป s3://$BUCKET/quarantine/rejected/ และ execution จบที่ FileRejected" \
     "  ดูทีละขั้น: Step Functions console > $NAME_PREFIX-pipeline > execution > Graph view" \

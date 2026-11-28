@@ -1,19 +1,21 @@
 """Issue #16: ตรวจผลลัพธ์ตาราง curated แล้วสร้าง curated/_SUCCESS.json
 
 query ตรวจ 3 อย่าง (ผ่าน Athena)
-  1. row count   จำนวนแถวต้องเท่ากับที่คาด (นับจาก gee/communities.csv)
+  1. row count   จำนวนแถวต้องเท่ากับที่คาด (ชุมชนใน master list ของ contract × รัศมี × ช่วงเวลา)
   2. key ไม่ซ้ำ  GROUP BY <key> HAVING count(*) > 1 ต้องไม่มีผล
-  3. coverage    % ของแถวที่มีค่าครบทั้ง LST, NDVI, built-up (ค่าเริ่มต้นต้อง 100%)
+  3. coverage    % ของแถว ANNUAL ที่มีค่าครบทั้ง LST, NDVI, built-up (ค่าเริ่มต้นต้อง 100%)
+                 แถวรายเดือนว่างได้ (เมฆบัง) จึงรายงานเป็น monthly_coverage_pct อย่างเดียว ไม่มีผลต่อผ่าน/ไม่ผ่าน
   4. zone_type   (#33) ทุกแถวต้องมี zone_type ค่าเดียวกัน (ไม่ปนเวอร์ชันจุด/polygon)
 
 ผ่านทั้งหมด -> เขียน s3://<bucket>/curated/_SUCCESS.json (batch_id, เวลา, row count, coverage ฯลฯ) exit 0
 ไม่ผ่าน     -> พิมพ์เหตุผล ไม่เขียนไฟล์ exit 1     (เกิดข้อผิดพลาดของตัวสคริปต์/AWS = exit 2)
 
 ตาราง (--table)
-  community_heat   1 แถว = ชุมชน x ปี (buffer แยกเป็นคอลัมน์)  key (community_id, year)  คาด = จำนวนชุมชน
+  community_metrics  (v3) 1 แถว = ชุมชน x รัศมี x ช่วงเวลา x ปี  key (community_id, radius_m, period, year)
+                     คาด = ชุมชน x รัศมี (radius_m ใน contracts/lst.yaml) x ช่วงเวลา (period ใน contracts/lst.yaml)
 
 ตัวอย่าง (รันที่ root ของ repo ตั้งค่าจาก config/settings.yaml)
-  python ingestion/verify_curated.py                         # ตาราง community_heat ปี 2026
+  python jobs/verify_curated.py --year 2025                  # ตาราง community_metrics ปี 2025
   python ingestion/verify_curated.py --min-coverage 90 --no-write  # ลองดูผล ไม่เขียน _SUCCESS.json
 
 หมายเหตุ: _SUCCESS.json มีไฟล์เดียวที่ curated/ (ตาม issue) ถ้าตรวจหลายตารางสลับกัน ไฟล์จะถูกเขียนทับด้วยผลล่าสุด
@@ -31,10 +33,12 @@ REPO = Path(__file__).resolve().parent.parent
 FAIL, ERROR = 1, 2
 
 LONG_COMPLETE = ["lst_mean", "ndvi_mean", "builtup_pct"]
-WIDE_COMPLETE = [f"{c}_{b}" for c in LONG_COMPLETE for b in (300, 500)]
 TABLES = {
-    "community_heat": dict(key=["community_id", "year"], complete=WIDE_COMPLETE, per_buffer=False),
+    # v3: long format; coverage นับเฉพาะแถว ANNUAL (รายเดือนว่างได้เพราะเมฆ)
+    "community_metrics": dict(key=["community_id", "radius_m", "period", "year"], complete=LONG_COMPLETE,
+                              per_zone=True, coverage_where="period = 'ANNUAL'"),
 }
+DEFAULT_TABLE = "community_metrics"
 
 
 class VerifyError(Exception):
@@ -88,18 +92,28 @@ class Athena:
 
 
 # ---------------------------------------------------------------- ตรวจ
+def _allowed(contract, col):
+    c = next((c for c in contract["columns"] if c["name"] == col), None)
+    if not c:
+        return None
+    return next((k["values"] for k in c.get("checks") or [] if k["rule"] == "allowed_values"), None)
+
+
 def expected_rows(table, repo=REPO):
-    """จำนวนแถวที่คาด: ชุมชนใน gee/communities.csv (x จำนวน buffer จาก contracts/lst.yaml ถ้าเป็นตารางต่อ buffer)"""
-    path = repo / "gee" / "communities.csv"
+    """จำนวนแถวที่คาด: ชุมชนใน master list ของ contracts/lst.yaml × รัศมี × ช่วงเวลา (ถ้าตารางเป็นแบบต่อโซน)"""
+    import yaml
+    lst = yaml.safe_load((repo / "contracts" / "lst.yaml").read_text(encoding="utf-8"))
+    ml = lst.get("master_list") or {"path": "gee/communities.csv", "column": "community_id"}
+    path = repo / ml["path"]
     if not path.exists():
         raise VerifyError(f"ไม่พบ {path} (ใช้ --expected-rows ระบุจำนวนแถวเอง)")
     with path.open(encoding="utf-8-sig", newline="") as f:
-        n = len({r["community_id"].strip() for r in csv.DictReader(f) if r["community_id"].strip()})
-    if TABLES[table]["per_buffer"]:
-        import yaml
-        lst = yaml.safe_load((repo / "contracts" / "lst.yaml").read_text(encoding="utf-8"))
-        buffers = next(c for c in lst["columns"] if c["name"] == "buffer_m")["checks"][0]["values"]
-        return n * len(buffers)
+        n = len({r[ml["column"]].strip() for r in csv.DictReader(f) if r[ml["column"]].strip()})
+    if TABLES[table].get("per_zone"):
+        for col in ("radius_m", "period"):
+            vals = _allowed(lst, col)
+            if vals:
+                n *= len(vals)
     return n
 
 
@@ -108,6 +122,7 @@ def run_checks(athena, table, year, expected, min_coverage):
     keys = ", ".join(spec["key"])
     cond = " AND ".join(f"{c} IS NOT NULL" for c in spec["complete"])
     where = f"WHERE year = {int(year)}"
+    cov_where = where + (f" AND {spec['coverage_where']}" if spec.get("coverage_where") else "")
     out, problems = {}, []
 
     # 1) row count
@@ -123,12 +138,18 @@ def run_checks(athena, table, year, expected, min_coverage):
         problems.append(f"key ซ้ำ {len(dup)}+ ชุด เช่น {dup[:3]}")
 
     # 3) coverage
-    r = athena.query(f"SELECT sum(CASE WHEN {cond} THEN 1 ELSE 0 END) AS complete, count(*) AS total FROM {tbl} {where}")[0]
+    r = athena.query(f"SELECT sum(CASE WHEN {cond} THEN 1 ELSE 0 END) AS complete, count(*) AS total FROM {tbl} {cov_where}")[0]
     complete, total = int(r["complete"] or 0), int(r["total"] or 0)
     cov = round(100.0 * complete / total, 2) if total else 0.0
     out.update(complete_rows=complete, coverage_pct=cov, min_coverage_pct=min_coverage)
     if cov < min_coverage:
-        problems.append(f"coverage = {cov}% (ต้อง >= {min_coverage}%)  ครบ {complete}/{total} แถว")
+        problems.append(f"coverage = {cov}% (ต้อง >= {min_coverage}%)  ครบ {complete}/{total} แถว"
+                        + (f" ({spec['coverage_where']})" if spec.get("coverage_where") else ""))
+    if spec.get("coverage_where"):                                        # ข้อมูลประกอบ: แถวอื่น (เช่นรายเดือน) ไม่มีผลต่อผ่าน/ไม่ผ่าน
+        r = athena.query(f"SELECT sum(CASE WHEN {cond} THEN 1 ELSE 0 END) AS complete, count(*) AS total "
+                         f"FROM {tbl} {where} AND NOT ({spec['coverage_where']})")[0]
+        mt = int(r["total"] or 0)
+        out["other_coverage_pct"] = round(100.0 * int(r["complete"] or 0) / mt, 2) if mt else None
 
     # 3b) zone_type ค่าเดียวทั้งตาราง (#33)
     zr = athena.query(f"SELECT zone_type, count(*) AS c FROM {tbl} {where} GROUP BY zone_type ORDER BY zone_type")
@@ -142,12 +163,12 @@ def run_checks(athena, table, year, expected, min_coverage):
     # 4) null รายคอลัมน์ (แสดงว่าขาดตรงไหน ใช้ดูอย่างเดียว ไม่มีผลต่อผ่าน/ไม่ผ่าน)
     cols = spec["complete"]
     sel = ", ".join(f"sum(CASE WHEN {c} IS NULL THEN 1 ELSE 0 END) AS {c}" for c in cols)
-    r = athena.query(f"SELECT {sel} FROM {tbl} {where}")[0]
+    r = athena.query(f"SELECT {sel} FROM {tbl} {cov_where}")[0]
     out["null_counts"] = {c: int(r[c] or 0) for c in cols}
     out["incomplete_keys"] = []
     if complete < total:
         out["incomplete_keys"] = athena.query(
-            f"SELECT {keys} FROM {tbl} {where} AND NOT ({cond}) ORDER BY {keys} LIMIT 20")
+            f"SELECT {keys} FROM {tbl} {cov_where} AND NOT ({cond}) ORDER BY {keys} LIMIT 20")
     return out, problems
 
 
@@ -175,7 +196,7 @@ def trusted_batches(athena, trusted_db, year):
 # ---------------------------------------------------------------- main
 def main(argv=None, athena_factory=None):
     ap = argparse.ArgumentParser(description="ตรวจตาราง curated แล้วสร้าง curated/_SUCCESS.json")
-    ap.add_argument("--table", choices=sorted(TABLES), default="community_heat")
+    ap.add_argument("--table", choices=sorted(TABLES), default=DEFAULT_TABLE)
     ap.add_argument("--year", type=int, default=2026)
     ap.add_argument("--min-coverage", type=float, default=100.0, help="coverage ขั้นต่ำเป็น %% (ค่าเริ่มต้น 100)")
     ap.add_argument("--expected-rows", type=int, help="จำนวนแถวที่คาด (ค่าเริ่มต้น: คำนวณจาก gee/communities.csv)")
@@ -230,6 +251,7 @@ def main(argv=None, athena_factory=None):
             "row_count": result["row_count"], "expected_rows": expected,
             "duplicate_keys": 0,
             "coverage_pct": result["coverage_pct"], "complete_rows": result["complete_rows"],
+            "other_coverage_pct": result.get("other_coverage_pct"),
             "zone_types": result["zone_types"],
             "source_batches": trusted_batches(athena, trusted_db, args.year),
         }

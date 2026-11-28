@@ -13,6 +13,8 @@
 --     Columns match the Parquet written by the gate (int64 = bigint).
 --   - year เป็น partition จาก path trusted/SOURCE/year=YYYY/
 --     year is the partition taken from path trusted/SOURCE/year=YYYY/.
+--   - v3 (Voronoi): radius_m 150/200/300 + period ('01'..'12', 'ANNUAL') แทน buffer_m 300/500 ของ v2
+--     ตาราง v2 เดิม (มี buffer_m) ต้อง DROP ก่อน — ./infra/ronnai_aws.sh deploy ทำให้เอง (ข้อมูลใน S3 ไม่ถูกลบ)
 --   - AWS account อื่น: แก้ bucket cs341-ronnai-ACCOUNTID ใน LOCATION
 --     For another AWS account change bucket cs341-ronnai-ACCOUNTID in LOCATION.
 -- =====================================================================
@@ -25,7 +27,8 @@
 -- [1a] LST: อุณหภูมิพื้นผิว / land surface temperature
 CREATE EXTERNAL TABLE IF NOT EXISTS ronnai_trusted.lst (
     community_id      string,
-    buffer_m          bigint,
+    radius_m          bigint,
+    period            string,
     zone_type         string,
     lst_mean          double,
     lst_p90           double,
@@ -40,7 +43,8 @@ LOCATION 's3://cs341-ronnai-477710504722/trusted/lst/';
 -- [1b] NDVI: พื้นที่สีเขียว / vegetation
 CREATE EXTERNAL TABLE IF NOT EXISTS ronnai_trusted.ndvi (
     community_id      string,
-    buffer_m          bigint,
+    radius_m          bigint,
+    period            string,
     zone_type         string,
     ndvi_mean         double,
     green_ratio       double,
@@ -55,7 +59,8 @@ LOCATION 's3://cs341-ronnai-477710504722/trusted/ndvi/';
 -- [1c] Buildings: สิ่งปลูกสร้าง / built-up
 CREATE EXTERNAL TABLE IF NOT EXISTS ronnai_trusted.buildings (
     community_id      string,
-    buffer_m          bigint,
+    radius_m          bigint,
+    period            string,
     zone_type         string,
     builtup_pct       double,
     building_count    bigint,
@@ -75,17 +80,18 @@ MSCK REPAIR TABLE ronnai_trusted.buildings;
 
 
 -- ---------------------------------------------------------------------
--- [3] ตรวจผล / check: ปี 2026 ควรได้ 72 แถว และ 36 ชุมชน ต่อแหล่ง
---     expect 72 rows and 36 communities per source for 2026
+-- [3] ตรวจผล / check (v3, ปี 2025): 77 ชุมชน × 3 รัศมี × 13 ช่วงเวลา = 3003 แถว (lst/ndvi)
+--     buildings = 77 × 3 × ANNUAL = 231 แถว  (lst อาจน้อยกว่า 3003 ได้ถ้ามีแถวถูกกักใน quarantine/)
+--     expect 3003 rows for lst/ndvi and 231 for buildings, 77 communities each
 -- ---------------------------------------------------------------------
 SELECT 'lst' AS src, count(*) AS n_rows, count(DISTINCT community_id) AS n_communities
-FROM ronnai_trusted.lst WHERE year = 2026
+FROM ronnai_trusted.lst WHERE year = 2025
 UNION ALL
 SELECT 'ndvi', count(*), count(DISTINCT community_id)
-FROM ronnai_trusted.ndvi WHERE year = 2026
+FROM ronnai_trusted.ndvi WHERE year = 2025
 UNION ALL
 SELECT 'buildings', count(*), count(DISTINCT community_id)
-FROM ronnai_trusted.buildings WHERE year = 2026;
+FROM ronnai_trusted.buildings WHERE year = 2025;
 
 
 -- ---------------------------------------------------------------------

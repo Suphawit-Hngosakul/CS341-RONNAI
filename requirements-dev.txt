@@ -2,3 +2,4 @@
 -r requirements.txt
 pytest
 moto[s3]>=5
+duckdb>=1.1          # tests/test_serving.py + infra/tools/local_api.py (แทน Athena บนเครื่อง)

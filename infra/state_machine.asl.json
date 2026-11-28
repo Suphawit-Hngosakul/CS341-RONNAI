@@ -164,13 +164,34 @@
     "IsVerified": {
       "Type": "Choice",
       "Choices": [
-        {"Variable": "$.status", "StringEquals": "SUCCESS", "Next": "PipelineSucceeded"}
+        {"Variable": "$.status", "StringEquals": "SUCCESS", "Next": "PublishServing"}
       ],
       "Default": "VerifyFailed"
     },
+    "PublishServing": {
+      "Type": "Task",
+      "Comment": "Lambda 6: curated -> serving/ (priority score via Athena + reference GeoJSON) read by the dashboard API",
+      "Resource": "arn:aws:lambda:${REGION}:${ACCOUNT_ID}:function:${NAME_PREFIX}-publish-batch",
+      "ResultPath": "$.publish",
+      "Retry": [
+        {
+          "ErrorEquals": ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException", "Lambda.TooManyRequestsException"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "PublishFailed"}],
+      "Next": "PipelineSucceeded"
+    },
+    "PublishFailed": {
+      "Type": "Fail",
+      "Error": "PublishFailed",
+      "Cause": "curated is verified (_SUCCESS.json written) but serving/ was not refreshed; see PublishServing error, then run ./infra/ronnai_aws.sh publish"
+    },
     "PipelineSucceeded": {
       "Type": "Succeed",
-      "Comment": "curated/_SUCCESS.json and raw/.../_SUCCESS.json written"
+      "Comment": "curated/_SUCCESS.json, raw/.../_SUCCESS.json and serving/ (dashboard API data) written"
     },
     "VerifyFailed": {
       "Type": "Fail",
