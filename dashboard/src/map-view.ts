@@ -2,7 +2,7 @@
 import maplibregl, { type ExpressionSpecification, type GeoJSONSource, type MapGeoJSONFeature } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { TIER, fmt } from "./community-priority";
-import type { CommunityItem, MapMetric } from "./types";
+import type { CommunityItem, GridField, GridValues, MapMetric } from "./types";
 
 const FALLBACK_CENTER: [number, number] = [100.5755, 13.878]; // เขตหลักสี่ (ทับพื้นที่อาคารอ้างอิง)
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -20,6 +20,16 @@ const METRICS: Record<Exclude<MapMetric, "tier">, MetricStyle> = {
   ndvi_mean: { label: "NDVI", unit: "", digits: 2, stops: [[0, "#a16207"], [0.5, "#fde68a"], [1, "#15803d"]] },
   builtup_pct: { label: "อาคาร (% พื้นที่)", unit: "%", digits: 0, stops: [[0, "#ede9fe"], [0.5, "#a78bfa"], [1, "#4c1d95"]] },
 };
+
+// สเกลสีกริด 90 ม. ใช้ช่วงคงที่ (ไม่ขึ้นกับเดือน) เพื่อให้เทียบสีข้ามเดือนได้
+export const GRID: Record<GridField, { label: string; unit: string; digits: number; min: number; max: number; colors: string[] }> = {
+  lst_mean: { label: "อุณหภูมิพื้นผิว LST", unit: "°C", digits: 1, min: 25, max: 50, colors: ["#2c7bb6", "#abd9e9", "#ffffbf", "#fdae61", "#d7191c"] },
+  ndvi_mean: { label: "พืชพรรณ NDVI", unit: "", digits: 2, min: -0.2, max: 0.8, colors: ["#8c510a", "#dfc27d", "#f6e8c3", "#a6d96a", "#1a9850"] },
+  ndbi_mean: { label: "สิ่งปลูกสร้าง NDBI", unit: "", digits: 2, min: -0.5, max: 0.5, colors: ["#1a9850", "#d9f0d3", "#f7f7f7", "#c2a5cf", "#762a83"] },
+  builtup_pct: { label: "อาคาร (% พื้นที่ช่อง)", unit: "%", digits: 0, min: 0, max: 100, colors: ["#f5f3ff", "#c4b5fd", "#7c3aed", "#4c1d95"] },
+  priority_score: { label: "คะแนนความเปราะบางของช่อง", unit: "", digits: 0, min: 0, max: 100, colors: ["#10b981", "#fde047", "#f59e0b", "#dc2626"] },
+};
+const NO_VALUE = -9999;
 
 export interface MapHandlers {
   onSelect: (id: string) => void;
@@ -68,10 +78,20 @@ export function createMap(container: string, h: MapHandlers) {
   let selected: string | null = null;
   let buildingsLinked = false; // อาคารถูกผูกกับชุมชนแล้วหรือยัง (ต้องมีขอบเขตโซน) ถ้ายัง ไม่ทำอาคารอื่นเป็นสีเทา
   let buildingsBounds: [[number, number], [number, number]] | null = null;
+  let gridIds: string[] = [];
+  let gridVals: GridValues | null = null;
+  let gridField: GridField = "lst_mean";
   let ranges: Record<string, [number, number]> = {};
   const ready = new Promise<void>((res) => map.on("load", () => res()));
 
   ready.then(() => {
+    map.addSource("grid", { type: "geojson", data: EMPTY, promoteId: "cell_id" });
+    map.addLayer({
+      id: "grid-fill",
+      type: "fill",
+      source: "grid",
+      paint: { "fill-color": gridColor(), "fill-opacity": 0.7, "fill-outline-color": "rgba(255,255,255,0.25)" },
+    });
     map.addSource("zones", { type: "geojson", data: EMPTY });
     map.addSource("points", { type: "geojson", data: EMPTY });
     map.addSource("buildings", { type: "geojson", data: EMPTY });
@@ -117,30 +137,75 @@ export function createMap(container: string, h: MapHandlers) {
       paint: { "text-color": "#0f172a", "text-halo-color": "#fff", "text-halo-width": 1.4 },
     });
 
-    for (const layer of ["zones-fill", "points"]) {
-      map.on("click", layer, (e) => {
-        const id = e.features?.[0]?.properties?.community_id as string | undefined;
-        if (id) h.onSelect(id);
-      });
+    // คลิกเดียว: อาคาร > หมุด/โซนชุมชน > ช่องกริด (ไม่เปิดหลายอย่างซ้อนกัน)
+    map.on("click", (e) => {
+      const hit = (layer: string) =>
+        map.getLayer(layer) && map.getLayoutProperty(layer, "visibility") !== "none"
+          ? (map.queryRenderedFeatures(e.point, { layers: [layer] })[0] as MapGeoJSONFeature | undefined)
+          : undefined;
+      const b = hit("buildings-3d");
+      if (b) return buildingPopup(e.lngLat, b.properties as Record<string, string | number>);
+      const z = hit("points") ?? hit("zones-fill");
+      const id = z?.properties?.community_id as string | undefined;
+      if (id) return h.onSelect(id);
+      const g = hit("grid-fill");
+      if (g) gridPopup(e.lngLat, String(g.properties?.cell_id));
+    });
+    for (const layer of ["zones-fill", "points", "buildings-3d", "grid-fill"]) {
       map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
       map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
     }
-    map.on("click", "buildings-3d", (e) => {
-      const f = e.features?.[0] as MapGeoJSONFeature | undefined;
-      if (!f) return;
-      const p = f.properties as Record<string, string | number>;
-      new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })
-        .setLngLat(e.lngLat)
-        .setHTML(
-          `<div class="pop"><b>${p.bldg_id ?? "อาคาร"}</b><table>
-            <tr><td>จำนวนชั้น</td><td>${p.floors ?? "—"}</td></tr>
-            <tr><td>ความสูง</td><td>${fmt(Number(p.height_m), 1, " ม.")}</td></tr>
-            <tr><td>พื้นที่หลังคา</td><td>${fmt(Number(p.area_sqm), 0, " ตร.ม.")}</td></tr>
-            <tr><td>ชุมชน</td><td>${p.community_id || "นอกโซนชุมชน"}</td></tr></table></div>`,
-        )
-        .addTo(map);
-    });
   });
+
+  function buildingPopup(at: maplibregl.LngLat, p: Record<string, string | number>) {
+    new maplibregl.Popup({ closeButton: true, maxWidth: "260px" })
+      .setLngLat(at)
+      .setHTML(
+        `<div class="pop"><b>${p.bldg_id ?? "อาคาร"}</b><table>
+          <tr><td>จำนวนชั้น</td><td>${p.floors ?? "—"}</td></tr>
+          <tr><td>ความสูง</td><td>${fmt(Number(p.height_m), 1, " ม.")}</td></tr>
+          <tr><td>พื้นที่หลังคา</td><td>${fmt(Number(p.area_sqm), 0, " ตร.ม.")}</td></tr>
+          <tr><td>ชุมชน</td><td>${p.community_id || "นอกโซนชุมชน"}</td></tr></table></div>`,
+      )
+      .addTo(map);
+  }
+
+  function gridPopup(at: maplibregl.LngLat, cellId: string) {
+    const v = gridVals?.cells[cellId];
+    const row = (k: GridField) => {
+      const x = v ? v[gridVals!.fields.indexOf(k)] : null;
+      return `<tr><td>${GRID[k].label}</td><td>${fmt(x, GRID[k].digits, GRID[k].unit ? ` ${GRID[k].unit}` : "")}</td></tr>`;
+    };
+    new maplibregl.Popup({ closeButton: true, maxWidth: "280px" })
+      .setLngLat(at)
+      .setHTML(
+        `<div class="pop"><b>ช่องกริด 90 × 90 ม.</b> <small>${cellId}</small><table>
+          ${(Object.keys(GRID) as GridField[]).map(row).join("")}</table>
+          ${v ? "" : '<p class="note">ไม่มีค่าในช่วงเวลานี้ (เมฆบัง)</p>'}</div>`,
+      )
+      .addTo(map);
+  }
+
+  function gridColor(): ExpressionSpecification {
+    const g = GRID[gridField];
+    const stops = g.colors.flatMap((c, i) => [g.min + ((g.max - g.min) * i) / (g.colors.length - 1), c]);
+    return [
+      "case",
+      ["==", ["coalesce", ["feature-state", "v"], NO_VALUE], NO_VALUE],
+      "rgba(148,163,184,0.35)",
+      ["interpolate", ["linear"], ["feature-state", "v"], ...stops] as ExpressionSpecification,
+    ] as ExpressionSpecification;
+  }
+
+  function applyGrid() {
+    if (!map.getSource("grid")) return;
+    const i = gridVals ? gridVals.fields.indexOf(gridField) : -1;
+    for (const id of gridIds) {
+      const x = gridVals && i >= 0 ? gridVals.cells[id]?.[i] : null;
+      map.setFeatureState({ source: "grid", id }, { v: typeof x === "number" ? x : NO_VALUE });
+    }
+    map.setPaintProperty("grid-fill", "fill-color", gridColor());
+  }
 
   function buildingColor(sel: string | null): ExpressionSpecification {
     const byFloors: ExpressionSpecification = ["step", ["coalesce", ["get", "floors"], 1], "#fde68a", 3, "#f97316", 6, "#b91c1c"];
@@ -253,6 +318,34 @@ export function createMap(container: string, h: MapHandlers) {
     setVisible(layer: "zones" | "buildings" | "points", on: boolean) {
       const ids = layer === "zones" ? ["zones-fill", "zones-line", "zones-selected"] : layer === "buildings" ? ["buildings-3d"] : ["points", "point-labels"];
       for (const l of ids) if (map.getLayer(l)) map.setLayoutProperty(l, "visibility", on ? "visible" : "none");
+    },
+    async setGridCells(fc: GeoJSON.FeatureCollection) {
+      await ready;
+      gridIds = fc.features.map((f) => String(f.properties?.cell_id));
+      (map.getSource("grid") as GeoJSONSource).setData(fc);
+      map.once("idle", applyGrid); // feature-state ใช้ได้หลัง source โหลดเสร็จ
+    },
+    async setGridValues(v: GridValues | null) {
+      await ready;
+      gridVals = v;
+      applyGrid();
+    },
+    setGridField(f: GridField) {
+      gridField = f;
+      applyGrid();
+    },
+    setGridOpacity(o: number) {
+      if (map.getLayer("grid-fill")) map.setPaintProperty("grid-fill", "fill-opacity", o);
+    },
+    async setGridVisible(on: boolean) {
+      await ready;
+      if (map.getLayer("grid-fill")) map.setLayoutProperty("grid-fill", "visibility", on ? "visible" : "none");
+      if (map.getLayer("zones-fill")) map.setPaintProperty("zones-fill", "fill-opacity", on ? 0.12 : 0.35); // ให้เห็นกริดใต้โซน
+    },
+    gridLegendHtml(): string {
+      const g = GRID[gridField];
+      const u = g.unit;
+      return `<span>${g.min}${u}</span><span class="bar" style="background:linear-gradient(90deg,${g.colors.join(",")})"></span><span>${g.max}${u}</span><span class="legend-chip"><span class="sw" style="background:rgba(148,163,184,0.6)"></span>ไม่มีข้อมูล</span>`;
     },
     setBasemap(b: "osm" | "imagery") {
       map.setLayoutProperty("osm", "visibility", b === "osm" ? "visible" : "none");

@@ -10,7 +10,20 @@ export const TIER: Record<Tier, { label: string; short: string; color: string; t
 
 export const MONTHS_TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 
-export const periodLabel = (p: string) => (p === "ANNUAL" ? "ทั้งปี" : MONTHS_TH[Number(p) - 1] ?? p);
+export const SEASON_LABEL: Record<string, string> = {
+  HOT: "ฤดูร้อน (มี.ค.–พ.ค.)",
+  RAINY: "ฤดูฝน (มิ.ย.–ต.ค.)",
+  COOL: "ฤดูหนาว (ม.ค.–ก.พ., พ.ย.–ธ.ค.)",
+};
+
+/** ANNUAL | HOT/RAINY/COOL | 01-12 | YYYY-MM-DD (วันที่ดาวเทียมผ่าน) -> ข้อความไทย */
+export function periodLabel(p: string): string {
+  if (p === "ANNUAL") return "ทั้งปี";
+  if (SEASON_LABEL[p]) return SEASON_LABEL[p];
+  const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(p);
+  if (d) return `${Number(d[3])} ${MONTHS_TH[Number(d[2]) - 1]} ${d[1]}`;
+  return MONTHS_TH[Number(p) - 1] ?? p;
+}
 
 export const fmt = (v: number | null | undefined, d = 1, unit = "") =>
   v === null || v === undefined || Number.isNaN(v) ? "—" : `${v.toFixed(d)}${unit}`;

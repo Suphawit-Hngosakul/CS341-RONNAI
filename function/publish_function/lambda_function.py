@@ -9,7 +9,10 @@
   3. raw/reference/communities.geojson (โซน Voronoi จาก GEE ถ้ามี) -> ขอบเขต + จุดศูนย์กลาง
   4. raw/reference/buildings.geojson (อาคาร 3D ไว้แสดงผลเท่านั้น ไม่ใช้คำนวณคะแนน)
      -> ปัดพิกัด, ผูกเข้าชุมชน (point-in-polygon ถ้ามีโซน), แยกไฟล์ต่อชุมชน
-  5. เขียน serving/metrics.json, communities.json, communities.geojson, buildings/*.geojson แล้ว meta.json ท้ายสุด
+  5. กริด 90 ม. (ถ้ามี): Athena sql/serving/grid_cells.sql บน ronnai_trusted.grid + raw/reference/grid_90m.geojson
+     -> serving/grid/cells.geojson (รูปทรง) + serving/grid/values_<ปี>_<ช่วงเวลา>.json (ค่าต่อช่อง)
+     (ไฟล์ source = "grid" มาที่ขั้นนี้ตรงจาก ValidateBatch ไม่ผ่าน Transform/Verify เพราะไม่ผูกกับชุมชน)
+  6. เขียน serving/metrics.json, communities.json, communities.geojson, buildings/*.geojson แล้ว meta.json ท้ายสุด
 
 input  : output ของ verify (ใช้แค่ bucket ถ้ามี)  หรือ {} เมื่อเรียกเอง
 output : {"status": "PUBLISHED", "metric_rows", "communities", "zones", "buildings", ...}
@@ -28,10 +31,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE if (HERE / "sql").is_dir() else HERE.parents[1]
 SQL_FILE = ROOT / "sql" / "serving" / "community_priority.sql"
+GRID_SQL_FILE = ROOT / "sql" / "serving" / "grid_cells.sql"
+GRID_FIELDS = ["lst_mean", "ndvi_mean", "ndbi_mean", "builtup_pct", "priority_score"]
 
 BUCKET = os.environ.get("BUCKET", "")
 WORKGROUP = os.environ.get("ATHENA_WORKGROUP", "ronnai-wg")
 CURATED_DB = os.environ.get("CURATED_DB", "ronnai_curated")
+TRUSTED_DB = os.environ.get("TRUSTED_DB", "ronnai_trusted")
 REF_PREFIX = os.environ.get("REF_PREFIX", "raw/reference/")
 SERVING_PREFIX = os.environ.get("SERVING_PREFIX", "serving/")
 ATHENA_TIMEOUT = int(os.environ.get("ATHENA_TIMEOUT_SEC", "240"))
@@ -47,6 +53,11 @@ DISTRICT_KEYS = ("district", "district_th", "khet", "เขต")
 def render_sql():
     sql = SQL_FILE.read_text(encoding="utf-8")
     return sql.replace("ronnai_curated.", f"{CURATED_DB}.").strip().rstrip(";")
+
+
+def render_grid_sql():
+    sql = GRID_SQL_FILE.read_text(encoding="utf-8")
+    return sql.replace("ronnai_trusted.", f"{TRUSTED_DB}.").strip().rstrip(";")
 
 
 def load_master_list(root=ROOT):
@@ -273,7 +284,56 @@ def building_stats(buildings):
 
 
 # ---------------------------------------------------------------------------
-def build_serving(rows, communities_fc=None, buildings_fc=None, query_id=None, master=None):
+SEASONS = ("HOT", "RAINY", "COOL")
+
+
+def period_sort_key(p):
+    """ANNUAL -> ฤดู (ร้อน ฝน หนาว) -> เดือน 01-12 -> รายฉาก (วันที่)"""
+    if p == "ANNUAL":
+        return (0, p)
+    if p in SEASONS:
+        return (1, str(SEASONS.index(p)))
+    return (2, p) if len(p) == 2 else (3, p)
+
+
+def _quantile(sorted_vals, q):
+    return sorted_vals[min(len(sorted_vals) - 1, max(0, int(round(q * (len(sorted_vals) - 1)))))]
+
+
+def build_grid(grid_rows, grid_fc):
+    """กริด 90 ม.: รูปทรง (ครั้งเดียว) + ค่าต่อช่องแยกไฟล์ตาม (ปี, ช่วงเวลา) เก็บเป็น array สั้น ๆ ให้เว็บโหลดเร็ว"""
+    files, summary = {}, {"available": False, "cells": 0, "periods": {}}
+    cells = []
+    for f in (grid_fc or {}).get("features", []):
+        p = {k.lstrip("\ufeff"): v for k, v in (f.get("properties") or {}).items()}
+        if p.get("cell_id") and f.get("geometry"):
+            cells.append({"type": "Feature", "properties": {"cell_id": p["cell_id"]},
+                          "geometry": {"type": f["geometry"]["type"],
+                                       "coordinates": _round_coords(f["geometry"]["coordinates"])}})
+    if cells:
+        files["grid/cells.geojson"] = {"type": "FeatureCollection", "features": cells}
+        summary["cells"] = len(cells)
+    groups = {}
+    for r in grid_rows or []:
+        groups.setdefault((int(float(r["year"])), r["period"]), []).append(r)
+    for (year, period), rows in sorted(groups.items()):
+        vals, stats = {}, {}
+        for r in rows:
+            vals[r["cell_id"]] = [None if r.get(k) in (None, "") else float(r[k]) for k in GRID_FIELDS]
+        for i, k in enumerate(GRID_FIELDS):
+            xs = sorted(v[i] for v in vals.values() if v[i] is not None)
+            stats[k] = {"n": len(xs), "p02": _quantile(xs, 0.02), "p98": _quantile(xs, 0.98)} if xs else {"n": 0}
+        files[f"grid/values_{year}_{period}.json"] = {"year": year, "period": period, "fields": GRID_FIELDS,
+                                                      "stats": stats, "cells": vals}
+        summary["periods"].setdefault(str(year), []).append(period)
+    for y in summary["periods"]:
+        summary["periods"][y].sort(key=period_sort_key)
+    summary["available"] = bool(cells) and bool(groups)
+    return files, summary
+
+
+def build_serving(rows, communities_fc=None, buildings_fc=None, query_id=None, master=None,
+                  grid_rows=None, grid_fc=None):
     """คืน dict ของ {key ใน S3: (bytes, content_type)}  — แยกไว้ให้ทดสอบได้โดยไม่ต้องมี AWS"""
     rows = [coerce(r) for r in rows]
     zones, info = prepare_communities(communities_fc)
@@ -308,6 +368,10 @@ def build_serving(rows, communities_fc=None, buildings_fc=None, query_id=None, m
     for cid, feats in groups.items():
         put(f"buildings/{cid}.geojson", {"type": "FeatureCollection", "features": feats}, "application/geo+json")
 
+    gfiles, gsummary = build_grid(grid_rows, grid_fc)
+    for k, obj in gfiles.items():
+        put(k, obj, "application/geo+json" if k.endswith(".geojson") else "application/json")
+
     years = sorted({r["year"] for r in rows})
     put("meta.json", {
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -319,6 +383,7 @@ def build_serving(rows, communities_fc=None, buildings_fc=None, query_id=None, m
                    "buildings": len(buildings),
                    "buildings_unassigned": len(groups.get("_none", []))},
         "has_geometry": bool(zones),
+        "grid": gsummary,
         "source": f"{CURATED_DB}.community_metrics",
         "score": {"method": "equal-weight percentile rank within (year, period, radius)",
                   "weights": {"lst": 1, "green": 1, "density": 1},
@@ -335,6 +400,18 @@ def _load_json(s3, bucket, key):
         return None
 
 
+def load_grid(s3, athena, bucket):
+    """กริด 90 ม. (ไม่บังคับ): ยังไม่มีตาราง/ข้อมูล -> ([], None) โดยไม่ทำให้ publish ล้ม"""
+    try:
+        run_athena(athena, f"MSCK REPAIR TABLE {TRUSTED_DB}.grid")      # ลงทะเบียน partition ปีใหม่ (ไม่ผ่าน transform)
+        gq, grid_rows = run_athena(athena, render_grid_sql())
+    except Exception as e:  # noqa: BLE001  ตาราง grid ยังไม่ถูกสร้าง (deploy เวอร์ชันเก่า) ฯลฯ
+        print(f"[publish] ข้ามกริด 90 ม.: {e}")
+        return [], None
+    print(f"[publish] Athena {gq}: กริด {len(grid_rows)} แถว")
+    return grid_rows, (_load_json(s3, bucket, REF_PREFIX + "grid_90m.geojson") if grid_rows else None)
+
+
 def lambda_handler(event, context=None):
     import boto3  # import ตรงนี้เพื่อให้ทดสอบ build_serving ได้โดยไม่มี boto3
 
@@ -345,8 +422,9 @@ def lambda_handler(event, context=None):
     print(f"[publish] Athena {qid}: {len(rows)} แถว")
     comm = _load_json(s3, bucket, REF_PREFIX + "communities.geojson")
     bld = _load_json(s3, bucket, REF_PREFIX + "buildings.geojson")
+    grid_rows, grid_fc = load_grid(s3, athena, bucket)
 
-    files = build_serving(rows, comm, bld, qid, master=load_master_list())
+    files = build_serving(rows, comm, bld, qid, master=load_master_list(), grid_rows=grid_rows, grid_fc=grid_fc)
     old = []
     for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=SERVING_PREFIX + "buildings/"):
         old += [o["Key"] for o in page.get("Contents", [])]

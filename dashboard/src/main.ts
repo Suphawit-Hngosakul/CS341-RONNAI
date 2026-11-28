@@ -4,9 +4,10 @@ import { resizeAll } from "./charts";
 import { hide as hideDetail, renderDetail, showLoading } from "./detail-view";
 import { createList } from "./list-view";
 import { createMap } from "./map-view";
-import { initSelectors } from "./period-selector";
+import { communityPeriod, initSelectors } from "./period-selector";
 import { createStats } from "./stats-view";
-import type { CommunityList, MapMetric, Selection } from "./types";
+import { periodLabel } from "./community-priority";
+import type { CommunityList, GridField, MapMetric, Selection } from "./types";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -58,11 +59,14 @@ async function loadSelection(first = false) {
     await mapView.setData(data.items, zones);
     list.setItems(data.items);
     stats.render(data);
-    $("comm-note").textContent = zones.features.length
+    const mapped = communityPeriod(sel) !== sel.period
+      ? ` · ข้อมูลชุมชนมีแค่รายเดือน/ทั้งปี จึงใช้ "${periodLabel(communityPeriod(sel))}" แทน`
+      : "";
+    $("comm-note").textContent = (zones.features.length
       ? `โซน Voronoi รัศมี ${sel.radius} ม. · อัปเดต ${new Date(data.updated_at).toLocaleString("th-TH")}`
       : data.items.some((i) => typeof i.lon === "number")
         ? "ยังไม่มีขอบเขตโซน (gee/communities_voronoi.geojson) แสดงเป็นหมุดจากพิกัดใน master list"
-        : "ยังไม่มีขอบเขตชุมชน/พิกัด (gee/communities_voronoi.geojson) แผนที่จึงแสดงเฉพาะอาคาร ส่วนรายชื่อ/ตาราง/กราฟใช้ได้ครบ";
+        : "ยังไม่มีขอบเขตชุมชน/พิกัด (gee/communities_voronoi.geojson) แผนที่จึงแสดงเฉพาะอาคาร ส่วนรายชื่อ/ตาราง/กราฟใช้ได้ครบ") + mapped;
     $("legend").innerHTML = mapView.legendHtml();
     if (first) await mapView.fitAll();
     if (selectedId) await select(selectedId);
@@ -70,6 +74,26 @@ async function loadSelection(first = false) {
     banner(`โหลดข้อมูลไม่ได้: ${(e as Error).message}`);
     $("comm-note").textContent = "—";
   }
+}
+
+let gridCells = 0;
+async function loadGrid() {
+  const note = $("grid-note");
+  try {
+    if (!gridCells) {
+      const fc = await api.gridCells();
+      gridCells = fc.features.length;
+      await mapView.setGridCells(fc);
+    }
+    const v = await api.grid(sel);
+    await mapView.setGridValues(v);
+    note.textContent = `${periodLabel(v.period)} ${v.year} · มีค่า LST ${v.stats.lst_mean.n.toLocaleString()} / ${gridCells.toLocaleString()} ช่อง` +
+      (v.stats.lst_mean.n < gridCells * 0.5 ? " (เดือนนี้เมฆบังมาก ลองเลือก \"ทั้งปี\")" : "");
+  } catch (e) {
+    await mapView.setGridValues(null);
+    note.textContent = gridCells ? `ไม่มีข้อมูลกริดของ ${periodLabel(sel.period)} ${sel.year}` : (e as Error).message;
+  }
+  $("grid-legend").innerHTML = mapView.gridLegendHtml();
 }
 
 async function loadBuildings() {
@@ -100,6 +124,13 @@ async function boot() {
     mapView.setVisible("zones", on);
     mapView.setVisible("points", on);
   });
+  $<HTMLInputElement>("grid-on").addEventListener("change", (e) => mapView.setGridVisible((e.target as HTMLInputElement).checked));
+  $<HTMLInputElement>("grid-opacity").addEventListener("input", (e) => mapView.setGridOpacity(Number((e.target as HTMLInputElement).value)));
+  $<HTMLSelectElement>("grid-var").addEventListener("change", (e) => {
+    mapView.setGridField((e.target as HTMLSelectElement).value as GridField);
+    $("grid-legend").innerHTML = mapView.gridLegendHtml();
+  });
+  mapView.setGridVisible(true);
   $<HTMLInputElement>("bldg-on").addEventListener("change", (e) => mapView.setVisible("buildings", (e.target as HTMLInputElement).checked));
   $("bldg-tilt").addEventListener("click", () => {
     $("bldg-tilt").textContent = mapView.toggleTilt() ? "มุมมอง 3D" : "มุมมองบน 2D";
@@ -112,9 +143,11 @@ async function boot() {
     sel = initSelectors(meta, (s) => {
       sel = s;
       loadSelection();
+      loadGrid();
     });
     selectedId = decodeURIComponent(location.hash.slice(1)) || null;
     const bldg = loadBuildings();
+    loadGrid();
     await loadSelection(true);
     if (!meta.has_geometry) {
       await bldg; // ไม่มีขอบเขตชุมชน: ใช้ขอบเขตอาคารวางกล้องแทน

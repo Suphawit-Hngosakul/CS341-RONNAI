@@ -21,10 +21,11 @@ api_url() {
 upload_reference() {   # GeoJSON อ้างอิง -> raw/reference/ (publish อ่านจากที่นี่) ไฟล์แรกที่มีอยู่จริงในแต่ละชุดถูกใช้
   step "ไฟล์อ้างอิง -> s3://$BUCKET/raw/reference/"
   local name f found cand
-  for name in communities buildings; do
+  for name in communities buildings grid_90m; do
     case "$name" in   # (ไม่ใช้ associative array: bash 3.2 ของ macOS ไม่มี)
       communities) cand="gee/communities_voronoi.geojson data/gee/communities.geojson" ;;   # โซน Voronoi จาก GEE
       buildings)   cand="data/gee/buildings.geojson" ;;                                      # อาคาร 3D (แสดงผลเท่านั้น)
+      grid_90m)    cand="gee/grid_90m.geojson data/gee/grid_90m.geojson" ;;                  # รูปทรงกริด 90 ม. (gee/ronnai_grid_90m.js)
     esac
     found=""
     for f in $cand; do
@@ -36,8 +37,10 @@ upload_reference() {   # GeoJSON อ้างอิง -> raw/reference/ (publis
       ok "$found -> raw/reference/$name.geojson"
     elif [[ "$name" == communities ]]; then
       warn "ไม่พบขอบเขตชุมชน (gee/communities_voronoi.geojson) แผนที่จะใช้ lat/lon ใน gee/communities_voronoi.csv แทน (ถ้ากรอกไว้)"
-    else
+    elif [[ "$name" == buildings ]]; then
       warn "ไม่พบ data/gee/buildings.geojson แผนที่จะไม่มีอาคาร 3D"
+    else
+      warn "ไม่พบ gee/grid_90m.geojson แผนที่จะไม่มีชั้นกริด 90 ม. (export จาก gee/ronnai_grid_90m.js)"
     fi
   done
 }

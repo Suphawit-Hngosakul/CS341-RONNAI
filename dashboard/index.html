@@ -27,7 +27,8 @@
 
     <div class="globals">
       <label>ปี <select id="sel-year" title="ปีของข้อมูลดาวเทียม"></select></label>
-      <label>ช่วงเวลา <select id="sel-period" title="ทั้งปี หรือรายเดือน"></select></label>
+      <label>รูปแบบ <select id="sel-kind" title="ทั้งปี / รายฤดู / รายเดือน / รายฉาก"></select></label>
+      <label>ช่วงเวลา <select id="sel-period" title="เลือกตามข้อมูลที่มี"></select></label>
       <label>รัศมีโซน <select id="sel-radius" title="รัศมีโซน Voronoi รอบชุมชน"></select></label>
     </div>
   </header>
@@ -45,6 +46,25 @@
             <option value="imagery">ภาพดาวเทียม</option>
           </select>
         </div>
+
+        <details class="layer-card cat-sky" open>
+          <summary><span class="cat-dot sky"></span>ภาพดาวเทียม: กริด 90 ม.</summary>
+          <div class="layer-body">
+            <div class="sub-title">
+              <label class="row"><input type="checkbox" id="grid-on" checked /> แสดงกริด</label>
+              <input type="range" id="grid-opacity" min="0.2" max="1" step="0.05" value="0.7" title="ความทึบ" />
+            </div>
+            <select id="grid-var" class="full-select">
+              <option value="lst_mean">อุณหภูมิพื้นผิว LST (°C)</option>
+              <option value="ndvi_mean">พืชพรรณ NDVI</option>
+              <option value="ndbi_mean">สิ่งปลูกสร้าง NDBI</option>
+              <option value="builtup_pct">อาคาร (% พื้นที่ช่อง)</option>
+              <option value="priority_score">คะแนนความเปราะบางของช่อง</option>
+            </select>
+            <div class="legend" id="grid-legend"></div>
+            <p class="note" id="grid-note">กำลังโหลดกริด…</p>
+          </div>
+        </details>
 
         <details class="layer-card cat-amber" open>
           <summary><span class="cat-dot amber"></span>โซนชุมชน</summary>
@@ -175,6 +195,7 @@
               <li><b>LST</b> Landsat 8/9 C2 L2 (30 ม.) ตัดเมฆด้วย QA_PIXEL → ค่ามัธยฐานรายเดือน/ทั้งปี</li>
               <li><b>NDVI</b> Sentinel-2 L2A (10 ม.) ตัดเมฆด้วย SCL → <code>green_ratio</code> = สัดส่วน NDVI &gt; 0.3</li>
               <li><b>อาคาร</b> Google Open Buildings v3 (confidence ≥ 0.7) → <code>builtup_pct</code>, จำนวนหลัง</li>
+              <li><b>กริด 90 ม.</b> LST, NDVI, NDBI (Sentinel-2: SWIR1 vs NIR) และ % อาคาร ต่อช่อง 90 × 90 ม. รายเดือน → ชั้นแผนที่ความร้อน</li>
               <li><b>อาคาร 3D</b> building.shp (จำนวนชั้น/ความสูง) → GeoJSON ใช้แสดงผลเท่านั้น ไม่ได้ใช้คำนวณคะแนน</li>
             </ul>
           </div>
@@ -208,6 +229,7 @@
                 <tr><td><b>ขาดพื้นที่เขียว</b></td><td><code>green_pr = percent_rank(−ndvi_mean)</code></td><td>NDVI ต่ำกว่าชุมชนอื่นกี่ %</td></tr>
                 <tr><td><b>อาคารหนาแน่น</b></td><td><code>dense_pr = percent_rank(builtup_pct)</code></td><td>หลังคาปกคลุมพื้นที่มากกว่าชุมชนอื่นกี่ %</td></tr>
                 <tr><td><b>คะแนนรวม</b></td><td><code>score = 100 × (lst_pr + green_pr + dense_pr) / 3</code></td><td>0–100 · ≥ 67 ควรแก้ก่อน · 33–67 เฝ้าระวัง · &lt; 33 ต่ำ</td></tr>
+                <tr><td><b>คะแนนช่องกริด</b></td><td><code>100 × (rank(LST) + rank(−NDVI) + rank(NDBI) + rank(% อาคาร)) / 4</code></td><td>ความเปราะบางรายพื้นที่ 90 ม. เทียบในเดือนเดียวกัน (ไม่ใช้จัดอันดับชุมชน)</td></tr>
                 <tr><td><b>คุณภาพข้อมูล</b></td><td><code>valid_pixel_ratio ≥ 0.5</code> และ LST 15–70°C</td><td>เดือนที่เมฆบังจะไม่ถูกจัดอันดับ (แสดงเป็น "ไม่มีข้อมูล")</td></tr>
               </tbody>
             </table>

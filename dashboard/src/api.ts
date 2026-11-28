@@ -1,5 +1,6 @@
 // เรียก API จริง  —  URL อ่านจาก /config.json (เขียนโดย ./infra/ronnai_aws.sh web) จึงไม่ต้อง build ใหม่เมื่อ API เปลี่ยน
-import type { CommunityDetail, CommunityList, Meta, Selection } from "./types";
+import { communityPeriod } from "./period-selector";
+import type { CommunityDetail, CommunityList, GridValues, Meta, Selection } from "./types";
 
 let baseUrl: string | null = null;
 
@@ -32,7 +33,8 @@ async function get<T>(path: string, params: Record<string, string | number | und
   return cache.get(url) as Promise<T>;
 }
 
-const sel = (s: Selection) => ({ year: s.year, period: s.period, radius: s.radius });
+// คะแนนชุมชนมีแค่รายเดือน/ทั้งปี: แปลงรายฉาก/รายฤดูเป็นช่วงที่ใกล้สุด (ดู period-selector.ts)
+const sel = (s: Selection) => ({ year: s.year, period: communityPeriod(s), radius: s.radius });
 
 export const api = {
   meta: () => get<Meta>("/meta"),
@@ -40,4 +42,6 @@ export const api = {
   community: (id: string, s: Selection) => get<CommunityDetail>(`/communities/${encodeURIComponent(id)}`, sel(s)),
   zones: (radius?: number) => get<GeoJSON.FeatureCollection>("/data/communities.geojson", { radius }),
   buildings: (community?: string) => get<GeoJSON.FeatureCollection>("/data/buildings.geojson", { community }),
+  gridCells: () => get<GeoJSON.FeatureCollection>("/data/grid.geojson"),
+  grid: (s: Selection) => get<GridValues>("/grid", { year: s.year, period: s.period }),
 };

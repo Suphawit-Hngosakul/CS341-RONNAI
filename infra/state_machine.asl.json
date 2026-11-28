@@ -96,8 +96,8 @@
     "IsValid": {
       "Type": "Choice",
       "Choices": [
-        {"Variable": "$.status", "StringEquals": "PASSED", "Next": "TransformCurated"},
-        {"Variable": "$.status", "StringEquals": "PARTIAL", "Next": "TransformCurated"}
+        {"Variable": "$.status", "StringEquals": "PASSED", "Next": "IsGridFile"},
+        {"Variable": "$.status", "StringEquals": "PARTIAL", "Next": "IsGridFile"}
       ],
       "Default": "BatchBlocked"
     },
@@ -105,6 +105,14 @@
       "Type": "Fail",
       "Error": "BatchBlocked",
       "Cause": "File-level problem (missing column, empty or unreadable file): whole batch kept in quarantine/, trusted/ untouched"
+    },
+    "IsGridFile": {
+      "Type": "Choice",
+      "Comment": "grid (90 m cells) is not tied to communities: skip TransformCurated/VerifyCurated and refresh serving/ directly",
+      "Choices": [
+        {"Variable": "$.source", "StringEquals": "grid", "Next": "PublishServing"}
+      ],
+      "Default": "TransformCurated"
     },
     "TransformCurated": {
       "Type": "Task",

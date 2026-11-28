@@ -143,3 +143,89 @@ def test_api_503_before_first_publish(monkeypatch):
     monkeypatch.setattr(api, "load", lambda key: None)
     assert call("/meta")[0] == 503
     assert call("/health")[0] == 200
+
+
+# ---------------------------------------------------------------- กริด 90 ม.
+GRID_HEADER = ("cell_id,period_type,period,year,grid_size_m,lst_mean,lst_valid_ratio,lst_scenes,"
+               "ndvi_mean,ndbi_mean,s2_valid_ratio,s2_scenes,builtup_pct")
+
+
+def test_grid_contract_keeps_cloudy_lst_rows(tmp_path):
+    """LST นอก 15-70°C ใน grid เป็นแค่ WARN (NDVI/NDBI ของแถวยังใช้ได้) ส่วนค่าที่ผิดจริงยังถูกกัก"""
+    import sys
+    sys.path.insert(0, str(ROOT / "jobs"))
+    import validate_gate as gate
+    rows = ["g1_1,annual,ANNUAL,2025,90,40.1,1.0,20,0.30,-0.10,1.0,40,35.0",
+            "g1_1,season,HOT,2025,90,43.0,1.0,6,0.25,-0.05,1.0,12,35.0",
+            "g1_1,scene,2025-03-14,2025,90,44.2,0.9,1,0.24,-0.04,0.8,2,35.0",
+            "g1_1,month,06,2025,90,9.5,0.6,3,0.45,-0.20,0.8,4,35.0",     # เมฆหลงเหลือ -> WARN
+            "g1_2,month,06,2025,90,,0.0,3,0.40,-0.15,0.7,4,10.0",        # เมฆบังทั้งช่อง
+            "g1_3,month,06,2025,90,38.0,1.0,3,1.70,-0.15,0.7,4,10.0",    # NDVI > 1 -> กัก
+            "g1_4,month,13,2025,90,38.0,1.0,3,0.40,-0.15,0.7,4,10.0",    # period ผิดรูปแบบ -> กัก
+            "g1_5,weekly,2025-03-14,2025,90,38.0,1.0,3,0.40,-0.15,0.7,4,10.0"]  # period_type ผิด -> กัก
+    data = ("\n".join([GRID_HEADER, *rows]) + "\n").encode()
+    rep = gate.gate_batch(gate.LocalStore(tmp_path / "lake"), {}, source="grid", year=2025, batch_id="grid_2025_t",
+                          data=data, file_name="grid_2025.csv", log_dir=tmp_path / "logs")
+    assert rep["status"] == "PARTIAL" and rep["passed"] == 5 and rep["quarantined"] == 3
+    assert "lst_mean between 15 and 70" in {w["rule"] for w in rep["warnings"]}
+    rules = {v["rule"] for v in rep["violations"]}
+    assert any(r.startswith("period matches") for r in rules) and "ndvi_mean between -1 and 1" in rules
+
+
+def grid_serving_rows():
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA ronnai_trusted")
+    con.execute("CREATE TABLE ronnai_trusted.grid (cell_id TEXT, period TEXT, year INT, grid_size_m BIGINT, "
+                "lst_mean DOUBLE, lst_valid_ratio DOUBLE, lst_scenes BIGINT, ndvi_mean DOUBLE, ndbi_mean DOUBLE, "
+                "s2_valid_ratio DOUBLE, s2_scenes BIGINT, builtup_pct DOUBLE)")
+    con.executemany("INSERT INTO ronnai_trusted.grid VALUES (?, ?, 2025, 90, ?, ?, 3, ?, ?, 1.0, 9, ?)", [
+        ("hot", "ANNUAL", 45.0, 1.0, 0.05, 0.20, 80.0),
+        ("mid", "ANNUAL", 38.0, 1.0, 0.30, 0.00, 40.0),
+        ("cool", "ANNUAL", 31.0, 1.0, 0.60, -0.30, 5.0),
+        ("hot", "06", 9.0, 1.0, 0.10, 0.20, 80.0),      # LST เมฆหลงเหลือ -> ตัดทิ้งใน serving
+        ("mid", "06", 37.0, 0.2, 0.30, 0.00, 40.0),     # valid ต่ำ -> ไม่ใช้ LST
+        ("hot", "HOT", 47.0, 1.0, 0.05, 0.20, 80.0),
+        ("hot", "2025-03-14", 48.0, 1.0, 0.05, 0.20, 80.0),
+    ])
+    cur = con.execute(pub.render_grid_sql())
+    cols = [d[0] for d in cur.description]
+    return [{c: (None if v is None else str(v)) for c, v in zip(cols, r)} for r in cur.fetchall()]
+
+
+def test_grid_serving_files_and_score():
+    cells = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"cell_id": c}, "geometry": square(100.0 + i * 0.001, 13.0, 0.0004)}
+        for i, c in enumerate(["hot", "mid", "cool"])]}
+    files = pub.build_serving(serving_rows(), None, None, "q1", master={},
+                              grid_rows=grid_serving_rows(), grid_fc=cells)
+    get = lambda k: json.loads(files["serving/" + k][0])  # noqa: E731
+    assert get("meta.json")["grid"] == {"available": True, "cells": 3,
+                                        "periods": {"2025": ["ANNUAL", "HOT", "06", "2025-03-14"]}}   # เรียงตามรูปแบบ
+    assert len(get("grid/cells.geojson")["features"]) == 3
+    annual = get("grid/values_2025_ANNUAL.json")
+    i = annual["fields"].index("priority_score")
+    assert annual["cells"]["hot"][i] == 100.0 and annual["cells"]["cool"][i] == 0.0
+    june = get("grid/values_2025_06.json")
+    assert june["cells"]["hot"][0] is None and june["cells"]["mid"][0] is None   # LST ถูกกรองทั้งคู่
+    assert june["cells"]["hot"][june["fields"].index("ndbi_mean")] == 0.2         # NDBI ยังอยู่
+    assert june["stats"]["lst_mean"] == {"n": 0}
+
+
+def test_api_grid_routes(monkeypatch):
+    cells = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"cell_id": "hot"}, "geometry": square(100.0, 13.0, 0.0004)}]}
+    files = pub.build_serving(serving_rows(), None, None, "q1", master={},
+                              grid_rows=grid_serving_rows(), grid_fc=cells)
+    data = {k[len("serving/"):]: json.loads(v[0]) for k, v in files.items()}
+    monkeypatch.setattr(api, "load", lambda key: data.get(key))
+    code, body, _ = call("/grid")                                   # ค่าเริ่มต้น = ปีล่าสุด, ANNUAL
+    assert code == 200 and body["period"] == "ANNUAL" and "hot" in body["cells"]
+    assert call("/grid", {"period": "6"})[1]["period"] == "06"
+    assert call("/grid", {"period": "13"})[0] == 400
+    assert call("/grid", {"period": "hot"})[1]["period"] == "HOT"
+    assert call("/grid", {"period": "2025-03-14"})[1]["period"] == "2025-03-14"
+    assert call("/grid", {"period": "../x"})[0] == 400
+    assert call("/grid", {"period": "01"})[0] == 404
+    assert call("/data/grid.geojson")[0] == 200
+    monkeypatch.setattr(api, "load", lambda key: data.get(key) if not key.startswith("grid/") else None)
+    assert call("/data/grid.geojson")[0] == 404

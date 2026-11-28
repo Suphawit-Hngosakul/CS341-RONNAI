@@ -6,17 +6,21 @@ GET /communities?year=&period=&radius=        รายชื่อชุมช�
 GET /communities/{id}?year=&radius=&period=   ชุมชนเดียว: ค่าปัจจุบัน + รายเดือน + เทียบ 3 รัศมี
 GET /data/communities.geojson?radius=         ขอบเขตโซนชุมชน
 GET /data/buildings.geojson?community=        อาคาร 3D (ทั้งหมด หรือเฉพาะชุมชน)
+GET /data/grid.geojson                        รูปทรงกริด 90 ม. (โหลดครั้งเดียว)
+GET /grid?year=&period=                       ค่าต่อช่องกริด (LST, NDVI, NDBI, % อาคาร, คะแนน) period = ANNUAL | HOT RAINY COOL | 01-12 | YYYY-MM-DD
 """
 import base64
 import gzip
 import json
 import os
+import re
 import time
 
 BUCKET = os.environ.get("BUCKET", "")
 SERVING_PREFIX = os.environ.get("SERVING_PREFIX", "serving/")
 CACHE_TTL = int(os.environ.get("CACHE_TTL", "60"))
 DEFAULT_RADIUS = int(os.environ.get("DEFAULT_RADIUS", "200"))
+GRID_PERIOD_RE = re.compile(r"ANNUAL|HOT|RAINY|COOL|0[1-9]|1[0-2]|\d{4}-\d{2}-\d{2}")
 GZIP_MIN_BYTES = 2048          # ตอบแบบ gzip เมื่อ body ใหญ่กว่านี้ (GeoJSON อาคาร ~2 MB -> ~0.4 MB)
 
 _s3 = None
@@ -145,6 +149,31 @@ def buildings_geojson(q, event):
     return resp(200, fc, event, "application/geo+json; charset=utf-8", max_age=300)
 
 
+def grid_cells(event):
+    fc = load("grid/cells.geojson")
+    if fc is None:
+        return err(404, "ยังไม่มีกริด 90 ม. (อัป grid_<ปี>.csv เข้า pipeline และ gee/grid_90m.geojson แล้วรัน publish)", event)
+    return resp(200, fc, event, "application/geo+json; charset=utf-8", max_age=3600)
+
+
+def grid_values(q, event):
+    meta = _meta()
+    gyears = sorted(int(y) for y in ((meta.get("grid") or {}).get("periods") or {}))
+    try:
+        year = int(q.get("year") or (gyears[-1] if gyears else (meta.get("years") or [0])[-1]))
+    except ValueError:
+        raise ValueError("year ต้องเป็นตัวเลข")
+    period = (q.get("period") or "ANNUAL").upper()
+    if period.isdigit() and 1 <= int(period) <= 12:
+        period = period.zfill(2)
+    elif not GRID_PERIOD_RE.fullmatch(period):
+        raise ValueError("period ต้องเป็น ANNUAL, HOT/RAINY/COOL, 01-12 หรือวันที่ YYYY-MM-DD")
+    data = load(f"grid/values_{year}_{period}.json")
+    if data is None:
+        return err(404, f"ไม่มีข้อมูลกริดของ {period} {year}", event)
+    return resp(200, data, event, max_age=300)
+
+
 def lambda_handler(event, context):
     method = (event.get("requestContext", {}).get("http", {}).get("method") or "GET").upper()
     path = (event.get("rawPath") or "/").rstrip("/") or "/"
@@ -170,6 +199,10 @@ def lambda_handler(event, context):
             return zones_geojson(q, event)
         if path in ("/data/buildings.geojson", "/data/buildings"):
             return buildings_geojson(q, event)
+        if path in ("/data/grid.geojson", "/data/grid"):
+            return grid_cells(event)
+        if path == "/grid":
+            return grid_values(q, event)
         return err(404, f"ไม่มี route {path}", event)
     except ValueError as e:
         return err(400, str(e), event)

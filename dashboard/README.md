@@ -19,7 +19,7 @@ URL ของ API อ่านจาก `config.json` ตอนเปิดเ�
 | `src/api.ts` | อ่าน config.json แล้วเรียก API (มี cache) |
 | `src/types.ts` | ชนิดข้อมูลที่ API ส่งกลับ |
 | `src/period-selector.ts` | ตัวเลือก ปี / ช่วงเวลา (ทั้งปี, ม.ค.–ธ.ค.) / รัศมี (150/200/300 ม.) |
-| `src/map-view.ts` | MapLibre: โซนชุมชน (ระบายสีตามตัวชี้วัด), อาคาร 3D, เลือกชุมชน |
+| `src/map-view.ts` | MapLibre: กริด 90 ม. (LST/NDVI/NDBI/% อาคาร/คะแนน ตามปี-เดือน), โซนชุมชน, อาคาร 3D, เลือกชุมชน |
 | `src/list-view.ts` | รายชื่อชุมชน + ค้นหา + กรองระดับ |
 | `src/detail-view.ts` | แผงขวา: เหตุผล, แนวทาง, KPI, กราฟรายเดือน, เทียบรัศมี |
 | `src/stats-view.ts` | แท็บจัดลำดับ: KPI, 10 อันดับ, scatter, ตาราง |

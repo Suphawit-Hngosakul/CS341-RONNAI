@@ -10,6 +10,14 @@
 > Export.table.toDrive({collection: zonesFC, description: 'ronnai_communities', folder: 'GEE_exports',
 >   fileNamePrefix: 'communities_voronoi', fileFormat: 'GeoJSON'});
 > ```
+> **กริด 90 ม. (ชั้นแผนที่ความร้อนบนเว็บ)** — `ronnai_grid_90m.js` คลุมทั้งเขตหลักสี่ (asset `laksi_boundary`)
+> ช่วงเวลา 4 รูปแบบ (`period_type`): ทั้งปี `ANNUAL` · ฤดู `HOT`/`RAINY`/`COOL` · เดือน `01`–`12` · รายฉาก `YYYY-MM-DD` (วันที่ Landsat ผ่านที่ไม่มีเมฆ ≥ 40% ของพื้นที่; NDVI/NDBI ใช้ Sentinel-2 ±7 วัน)
+> export 2 ไฟล์:
+> - `grid_2025.csv` → วางที่ `data/gee_2025/` (ส่งเข้า pipeline พร้อม lst/ndvi/buildings ตอน `run` · contract `contracts/grid.yaml`)
+> - `grid_90m.geojson` → วางที่ `gee/grid_90m.geojson` (รูปทรงช่อง export ครั้งเดียว `api`/`publish` อัปให้)
+> คอลัมน์: `cell_id, period_type, period, year, grid_size_m, lst_mean, lst_valid_ratio, lst_scenes, ndvi_mean, ndbi_mean, s2_valid_ratio, s2_scenes, builtup_pct`
+> NDBI = (B11 − B8) / (B11 + B8) จาก Sentinel-2 (ตัดเมฆด้วย SCL เหมือน NDVI)
+>
 > เนื้อหาด้านล่างเป็นเอกสารของเวอร์ชัน polygon (v2: buffer_m 300/500, 36 ชุมชน C0001–C0036) เก็บไว้อ้างอิง
 
 

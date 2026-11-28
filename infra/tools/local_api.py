@@ -10,6 +10,7 @@
   publish   : sql/serving/community_priority.sql + function/publish_function (build_serving)
   api       : function/api_function ตอบผ่าน HTTP (route เดียวกับ API Gateway)
 ไฟล์อ้างอิง (ไม่บังคับ): gee/communities_voronoi.geojson หรือ data/gee/communities.geojson, data/gee/buildings.geojson
+กริด 90 ม. (ไม่บังคับ): data/gee_<ปี>/grid_<ปี>.csv + gee/grid_90m.geojson (จาก gee/ronnai_grid_90m.js)
 """
 import importlib.util
 import json
@@ -54,7 +55,8 @@ def build_store():
 
     lake = Path(tempfile.mkdtemp(prefix="ronnai_lake_"))
     store = gate.LocalStore(lake)
-    for s in SOURCES:
+    has_grid = (DATA_DIR / f"grid_{YEAR}.csv").exists()
+    for s in SOURCES + (("grid",) if has_grid else ()):
         f = DATA_DIR / f"{s}_{YEAR}.csv"
         if not f.exists():
             sys.exit(f"ไม่พบ {f}")
@@ -66,7 +68,7 @@ def build_store():
     blocks = tf.sql_blocks((REPO / "sql" / "curated_merge.sql").read_text(encoding="utf-8"))
     con = duckdb.connect()
     con.execute("CREATE SCHEMA ronnai_trusted; CREATE SCHEMA ronnai_curated")
-    for s in SOURCES:
+    for s in SOURCES + (("grid",) if has_grid else ()):
         p = (lake / "trusted" / s / f"year={YEAR}" / f"{s}.parquet").as_posix()
         con.execute(f"CREATE TABLE ronnai_trusted.{s} AS SELECT *, {YEAR} AS year FROM read_parquet('{p}')")
     con.execute(blocks[1].split("PARTITIONED BY")[0].replace("CREATE TABLE IF NOT EXISTS", "CREATE TABLE"))
@@ -77,8 +79,16 @@ def build_store():
     cur = con.execute(pub.render_sql())
     cols = [d[0] for d in cur.description]
     rows = [{c: (None if v is None else str(v)) for c, v in zip(cols, r)} for r in cur.fetchall()]
+    grid_rows, grid_fc = [], None
+    if has_grid:
+        cur = con.execute(pub.render_grid_sql())
+        gcols = [d[0] for d in cur.description]
+        grid_rows = [{c: (None if v is None else str(v)) for c, v in zip(gcols, r)} for r in cur.fetchall()]
+        grid_fc = _ref("grid_90m.geojson")
+        print(f"[local] กริด 90 ม.: {len(grid_rows)} แถว")
     files = pub.build_serving(rows, _ref("communities_voronoi.geojson", "communities.geojson"),
-                              _ref("buildings.geojson"), "local-duckdb", master=pub.load_master_list(REPO))
+                              _ref("buildings.geojson"), "local-duckdb", master=pub.load_master_list(REPO),
+                              grid_rows=grid_rows, grid_fc=grid_fc)
     store = {k[len(pub.SERVING_PREFIX):]: json.loads(v[0]) for k, v in files.items()}
     print(f"[local] serving: {store['meta.json']['counts']}")
     return store

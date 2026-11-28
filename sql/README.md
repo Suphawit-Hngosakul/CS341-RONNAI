@@ -96,3 +96,12 @@ Athena รันได้ **ทีละ 1 statement** อย่าวางท�
 `priority_score = 100 × (percent_rank(LST) + percent_rank(−NDVI) + percent_rank(builtup_pct)) / 3`
 เทียบภายใน (ปี, ช่วงเวลา, รัศมี) เดียวกัน แบ่งระดับ high ≥ 66.67, moderate ≥ 33.33, low ต่ำกว่านั้น แถวที่ LST/NDVI มี `valid_pixel_ratio < 0.5` = nodata
 ปรับน้ำหนักได้ที่ CTE `scored` รันเองใน Athena ได้เพื่อดูผล
+
+### กริด 90 ม.
+
+`sql/serving/grid_cells.sql` อ่าน `ronnai_trusted.grid` (สร้างโดย `sql/glue_trusted.sql` [1d]) กรอง LST ที่เมฆบัง
+(`lst_valid_ratio < 0.5` หรือนอก 15–70°C) และ NDVI/NDBI ที่ `s2_valid_ratio < 0.5`
+แล้วคิดคะแนนต่อช่อง `100 × (rank(LST) + rank(−NDVI) + rank(NDBI) + rank(% อาคาร)) / 4` เทียบภายในปี × ช่วงเวลา
+(ช่วงเวลา = `ANNUAL`, ฤดู `HOT`/`RAINY`/`COOL`, เดือน `01`–`12` หรือวันที่ดาวเทียมผ่าน `YYYY-MM-DD`)
+publish แยกเป็น `serving/grid/values_<ปี>_<ช่วงเวลา>.json` ให้ API `/grid?year=&period=`
+กริดไม่ผูกกับชุมชน จึงไม่มีตาราง curated และไม่ผ่าน TransformCurated/VerifyCurated

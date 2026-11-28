@@ -10,7 +10,7 @@ _spec.loader.exec_module(ss)
 
 def test_glue_trusted_keeps_create_and_msck_only():
     sts = ss.statements((ROOT / "sql" / "glue_trusted.sql").read_text(encoding="utf-8"), {"CREATE", "MSCK"})
-    assert [s.split(None, 1)[0].upper() for s in sts] == ["CREATE"] * 3 + ["MSCK"] * 3
+    assert [s.split(None, 1)[0].upper() for s in sts] == ["CREATE"] * 4 + ["MSCK"] * 4          # lst, ndvi, buildings, grid
 
 
 def test_curated_block_1_is_create_table():

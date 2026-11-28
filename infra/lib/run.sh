@@ -1,10 +1,11 @@
 # shellcheck shell=bash
-# run (Issue #18): อัปโหลด 3 แหล่งเข้า incoming/ แล้วรอดูผลของแต่ละ execution
+# run (Issue #18): อัปโหลด 3 แหล่ง (+ กริด 90 ม. ถ้ามีไฟล์) เข้า incoming/ แล้วรอดูผลของแต่ละ execution
 # ใช้ผ่าน infra/ronnai_aws.sh เท่านั้น (อาศัยตัวแปรที่ตั้งไว้ในไฟล์นั้น)
 
 run_pipeline() {
   preflight
-  local arn dir src f before all new running n waited=0 ex status out states retried=0
+  local arn dir src f before all new running n waited=0 ex status out states retried=0 total
+  local srcs=(lst ndvi buildings)
   arn="$(sfn_arn)"
   aws_ stepfunctions describe-state-machine --state-machine-arn "$arn" >/dev/null 2>&1 \
     || die "ไม่พบ state machine $arn — รัน './infra/ronnai_aws.sh deploy' ก่อน"
@@ -12,6 +13,8 @@ run_pipeline() {
   for src in lst ndvi buildings; do
     [[ -f "$dir/${src}_$YEAR.csv" ]] || die "ไม่พบ $dir/${src}_$YEAR.csv (ตั้ง YEAR=... ได้)"
   done
+  if [[ -f "$dir/grid_$YEAR.csv" ]]; then srcs+=(grid); else skip "ไม่มี $dir/grid_$YEAR.csv (กริด 90 ม. ไม่บังคับ)"; fi
+  total=${#srcs[@]}
   list_execs() {
     aws_ stepfunctions list-executions --state-machine-arn "$arn" --max-results 100 --no-paginate \
       --query 'executions[].executionArn' --output text | tr -d '\r' | tr '\t' '\n' | grep -v '^None$' | sort || true
@@ -34,9 +37,9 @@ run_pipeline() {
   fi
 
   step "อัปโหลดเข้า s3://$BUCKET/incoming/ (ปี $YEAR)"
-  upload lst ndvi buildings
+  upload "${srcs[@]}"
 
-  step "รอ execution ทั้ง 3 จบ (สูงสุด $RUN_WAIT_SEC วินาที)"
+  step "รอ execution ทั้ง $total จบ (สูงสุด $RUN_WAIT_SEC วินาที)"
   while :; do
     all="$(list_execs)"
     new="$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$all") | grep -v '^$' || true)"
@@ -45,12 +48,12 @@ run_pipeline() {
     for ex in $new; do
       [[ "$(aws_ stepfunctions describe-execution --execution-arn "$ex" --query status --output text | tr -d '\r')" == RUNNING ]] && running=$((running + 1))
     done
-    printf '  ... %3ss  เริ่มแล้ว %s/3  กำลังรัน %s\n' "$waited" "$n" "$running"
-    (( n >= 3 && running == 0 )) && break
-    if (( n < 3 && waited == 60 && !retried )); then              # event ของบางไฟล์หาย: อัปไฟล์นั้นซ้ำ 1 ครั้ง
+    printf '  ... %3ss  เริ่มแล้ว %s/%s  กำลังรัน %s\n' "$waited" "$n" "$total" "$running"
+    (( n >= total && running == 0 )) && break
+    if (( n < total && waited == 60 && !retried )); then              # event ของบางไฟล์หาย: อัปไฟล์นั้นซ้ำ 1 ครั้ง
       retried=1
       local missing=()
-      for src in lst ndvi buildings; do
+      for src in "${srcs[@]}"; do
         grep -q ":${src}_$YEAR-csv-" <<<"$new" || missing+=("$src")
       done
       if (( ${#missing[@]} )); then

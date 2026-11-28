@@ -9,6 +9,7 @@ export interface Meta {
   radii: number[];
   counts: Record<string, number>;
   has_geometry: boolean;
+  grid?: { available: boolean; cells: number; periods: Record<string, string[]> };
   score: { method: string; weights: { lst: number; green: number; density: number } };
 }
 
@@ -69,10 +70,23 @@ export interface CommunityDetail {
   by_radius: MetricRow[];
 }
 
+export type PeriodKind = "annual" | "season" | "month" | "scene";
+
 export interface Selection {
   year: number;
-  period: string;
+  kind: PeriodKind;
+  period: string; // ช่วงเวลาของกริด: ANNUAL | HOT/RAINY/COOL | 01-12 | YYYY-MM-DD
   radius: number;
 }
 
 export type MapMetric = "tier" | "priority_score" | "lst_mean" | "ndvi_mean" | "builtup_pct";
+
+export type GridField = "lst_mean" | "ndvi_mean" | "ndbi_mean" | "builtup_pct" | "priority_score";
+
+export interface GridValues {
+  year: number;
+  period: string;
+  fields: GridField[];
+  stats: Record<GridField, { n: number; p02?: number; p98?: number }>;
+  cells: Record<string, (number | null)[]>;
+}

@@ -37,6 +37,7 @@ Node.js 18+ (build เว็บ) และไฟล์ข้อมูลใน `
        TransformCurated เมื่อ trusted ครบ 3 แหล่ง: Athena MERGE -> curated (Iceberg)  ยังไม่ครบ -> WaitingForOtherSources
        VerifyCurated    ตรวจจำนวนแถว / key ซ้ำ / coverage แล้วเขียน _SUCCESS.json
        PublishServing   Athena คำนวณคะแนนความเร่งด่วน -> serving/*.json (+ GeoJSON อาคาร) ให้ API อ่าน
+       (ไฟล์ grid_<ปี>.csv = กริด 90 ม.: ValidateBatch -> PublishServing ตรง ไม่ผ่าน Transform/Verify)
 
 เว็บ dashboard/ (S3 website) -> API Gateway (HTTP API) -> Lambda ronnai-api -> serving/
 ```

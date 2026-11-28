@@ -176,6 +176,7 @@ main { flex: 1; min-height: 0; }
 .layer-card.cat-amber { border-left-color: #f59e0b; }
 .layer-card.cat-coral { border-left-color: #f97316; }
 .layer-card.cat-indigo { border-left-color: #6366f1; }
+.layer-card.cat-sky { border-left-color: #0ea5e9; }
 
 .layer-card summary {
   padding: 10px 12px;
@@ -197,6 +198,8 @@ main { flex: 1; min-height: 0; }
 .cat-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .cat-dot.amber { background: #f59e0b; }
 .cat-dot.coral { background: #f97316; }
+.cat-dot.sky { background: #0ea5e9; }
+#grid-opacity { width: 110px; accent-color: #0ea5e9; }
 
 .layer-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 7px; }
 

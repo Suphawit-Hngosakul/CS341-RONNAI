@@ -55,8 +55,8 @@ def test_tasks_call_deployed_lambdas_in_order():
         if st["Type"] == "Task":
             order.append(st["Resource"].rsplit(":function:", 1)[1].replace("${NAME_PREFIX}-", ""))
             n = st["Next"]
-        elif st["Type"] == "Choice":
-            n = st["Choices"][0]["Next"]                                  # ทางหลัก (happy path)
+        elif st["Type"] == "Choice":                                      # ทางหลัก (happy path) ของไฟล์ชุมชน
+            n = st["Default"] if n == "IsGridFile" else st["Choices"][0]["Next"]
         else:
             n = None
     assert order == funcs
@@ -144,3 +144,13 @@ def test_transform_zone_sql_covers_all_sources_and_year():
     tf = _transform()
     sql = tf.zone_type_sql("ronnai_trusted", 2026)
     assert all(f"ronnai_trusted.{s} WHERE year = 2026" in sql for s in tf.SOURCES)
+
+
+def test_grid_file_skips_transform_and_goes_to_publish():
+    """grid (กริด 90 ม.) ไม่ผูกกับชุมชน: validate ผ่าน -> PublishServing ตรง ส่วน source อื่นไป TransformCurated"""
+    st = load()["States"]
+    assert {c["Next"] for c in st["IsValid"]["Choices"]} == {"IsGridFile"}
+    g = st["IsGridFile"]
+    assert g["Choices"] == [{"Variable": "$.source", "StringEquals": "grid", "Next": "PublishServing"}]
+    assert g["Default"] == "TransformCurated"
+    assert (ROOT / "contracts" / "grid.yaml").is_file()

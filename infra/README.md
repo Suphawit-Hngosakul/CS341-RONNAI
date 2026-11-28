@@ -12,8 +12,8 @@
 | `verify` | ตรวจว่าของจาก `setup` ครบ + รัน `SELECT 1` ใน Athena |
 | `deploy` | ตาราง trusted ใน Glue (ตาราง v2 ที่มี `buffer_m` ถูก DROP แล้วสร้างใหม่ให้เอง), Lambda 9 ตัว, state machine `ronnai-pipeline`, กฎ EventBridge (ไฟล์ใหม่ใน `incoming/` -> เริ่ม execution) |
 | `view` | ตาราง curated (ถ้ายังไม่มี) + view curated_* จาก `sql/views/heat_vs_green.sql` |
-| `run` | อัปโหลด `data/gee_<YEAR>/` ทั้ง 3 แหล่งเข้า `incoming/` รอ execution จบ แล้วสรุปขั้นที่แต่ละ execution ผ่าน |
-| `api` | อัป GeoJSON อ้างอิง -> `raw/reference/`, HTTP API `ronnai-api` (CORS เปิด) -> Lambda `ronnai-api`, publish `serving/`, เก็บ URL ที่ `config/endpoints.env` + `s3://<bucket>/config/endpoints.json` |
+| `run` | อัปโหลด `data/gee_<YEAR>/` ทั้ง 3 แหล่ง (+ `grid_<YEAR>.csv` ถ้ามี) เข้า `incoming/` รอ execution จบ แล้วสรุปขั้นที่แต่ละ execution ผ่าน |
+| `api` | อัป GeoJSON อ้างอิง (โซนชุมชน, อาคาร, `gee/grid_90m.geojson`) -> `raw/reference/`, จำกัดอัตรา API 10 req/s, HTTP API `ronnai-api` (CORS เปิด) -> Lambda `ronnai-api`, publish `serving/`, เก็บ URL ที่ `config/endpoints.env` + `s3://<bucket>/config/endpoints.json` |
 | `publish` | สร้าง `serving/` ใหม่ทันที (ปกติขั้น PublishServing ทำให้เองทุกครั้งที่ pipeline ผ่าน) ใช้หลังเปลี่ยนไฟล์ GeoJSON |
 | `web` | build `dashboard/` + เขียน `config.json` (URL ของ API) -> bucket เว็บ `cs341-ronnai-web-<account_id>` (static website) |
 | `endpoints` | แสดง URL ของ API และเว็บ |
@@ -131,6 +131,7 @@ Learner Lab ของแต่ละคนเป็น AWS account แยกก�
 | `BatchBlocked` ด้วย `ไม่มีคอลัมน์ ['radius_m', 'period']` | เป็นไฟล์ CSV v2 (buffer_m 300/500) contract v3 รับเฉพาะเวอร์ชัน Voronoi รายเดือน export ใหม่จาก `gee/ronnai_community_zonal.js` |
 | `community_id in master list` ถูกกัก | รหัสชุมชนไม่อยู่ใน `gee/communities_voronoi.csv` (v3 ใช้ LS01–LS77 ไม่ใช่ C0001–C0036) |
 | แถว LST ถูกกัก `lst_mean between 15 and 70` (~14 แถว) | ปกติ: เดือนฝนบางโซนได้ 8–14°C จากเมฆที่หลงเหลือ แถว NDVI/อาคารของ key นั้นยังเข้า curated (LST เป็น NULL) |
+| แผนที่ไม่มีกริด 90 ม. | ต้องมีทั้ง `data/gee_<YEAR>/grid_<YEAR>.csv` (รัน `run`) และ `gee/grid_90m.geojson` (รัน `api` หรือ `publish`) จาก `gee/ronnai_grid_90m.js` |
 | เว็บขึ้น 403 | Learner Lab บางรุ่นบล็อก public bucket ระดับ account ดู `[WARN]` ตอนรัน `web` |
 | เว็บขึ้น "เชื่อมต่อ API ไม่ได้" | lab หมดเวลา (API/Lambda ใช้ไม่ได้ตอนปิด lab) หรือ `config.json` ชี้ API เก่า รัน `./infra/ronnai_aws.sh web` ใหม่ |
 | API `/meta` ได้ 503 | `serving/` ยังว่าง: pipeline ยังไม่ผ่านครบ 3 แหล่ง หรือรัน `./infra/ronnai_aws.sh publish` |

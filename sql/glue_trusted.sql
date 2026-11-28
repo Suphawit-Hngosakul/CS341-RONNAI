@@ -70,6 +70,26 @@ PARTITIONED BY (year int)
 STORED AS PARQUET
 LOCATION 's3://cs341-ronnai-477710504722/trusted/buildings/';
 
+-- [1d] Grid: กริด 90 ม. (LST/NDVI/NDBI/% อาคาร ต่อช่อง × ช่วงเวลา: annual/season/month/scene) / 90 m grid cells
+CREATE EXTERNAL TABLE IF NOT EXISTS ronnai_trusted.grid (
+    cell_id           string,
+    period_type       string,
+    period            string,
+    grid_size_m       bigint,
+    lst_mean          double,
+    lst_valid_ratio   double,
+    lst_scenes        bigint,
+    ndvi_mean         double,
+    ndbi_mean         double,
+    s2_valid_ratio    double,
+    s2_scenes         bigint,
+    builtup_pct       double,
+    batch_id          string
+)
+PARTITIONED BY (year int)
+STORED AS PARQUET
+LOCATION 's3://cs341-ronnai-477710504722/trusted/grid/';
+
 
 -- ---------------------------------------------------------------------
 -- [2] โหลด partition / load partitions (รันซ้ำเมื่อมีปีใหม่ / rerun when a new year appears)
@@ -77,6 +97,7 @@ LOCATION 's3://cs341-ronnai-477710504722/trusted/buildings/';
 MSCK REPAIR TABLE ronnai_trusted.lst;
 MSCK REPAIR TABLE ronnai_trusted.ndvi;
 MSCK REPAIR TABLE ronnai_trusted.buildings;
+MSCK REPAIR TABLE ronnai_trusted.grid;
 
 
 -- ---------------------------------------------------------------------

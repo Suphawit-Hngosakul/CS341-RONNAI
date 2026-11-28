@@ -1,0 +1,95 @@
+# Data contract: กริด 90 ม. — ผลิตโดย gee/ronnai_grid_90m.js
+# ระดับกฎ: BLOCK = ไม่ผ่าน ส่งแถว/batch ไป quarantine | STANDARDIZE = แก้แล้วผ่าน | WARN = ผ่านแต่ log
+source: grid
+version: 2
+description: >
+  LST (Landsat 8+9 C2 L2), NDVI และ NDBI (Sentinel-2 L2A) และ % อาคาร (Open Buildings v3)
+  เฉลี่ยต่อช่องกริด 90 × 90 ม. (EPSG:32647) คลุมเขตหลักสี่ (asset laksi_boundary) × ช่วงเวลา × ปี
+  ช่วงเวลา 4 รูปแบบ (period_type): annual = ANNUAL | season = HOT/RAINY/COOL | month = 01-12
+  | scene = วันที่ Landsat ผ่าน (YYYY-MM-DD, ใช้เฉพาะวันที่เมฆคลุมพื้นที่ไม่เกินเกณฑ์)
+  ไม่ผ่าน TransformCurated (ไม่ผูกกับชุมชน) state machine ส่งตรงไป PublishServing หลัง validate
+format: csv
+encoding: utf-8
+key: [cell_id, period, year]
+
+standardize:
+  - strip_bom_from_header
+  - trim_whitespace
+  - cast_types
+
+table_checks:
+  - {rule: required_columns, level: BLOCK}
+  - {rule: row_count_min,    value: 1, level: BLOCK}
+  - {rule: unique_key,       level: BLOCK}
+
+columns:
+  - name: cell_id                  # g<คอลัมน์>_<แถว> จาก coveringGrid (m = ติดลบ) ตรงกับ grid_90m.geojson
+    type: string
+    nullable: false
+  - name: period_type
+    type: string
+    nullable: false
+    checks:
+      - {rule: allowed_values, values: [annual, season, month, scene], level: BLOCK}
+  - name: period                   # ANNUAL | HOT RAINY COOL | 01..12 | 2025-03-14
+    type: string
+    nullable: false
+    checks:
+      - {rule: pattern, regex: '(ANNUAL|HOT|RAINY|COOL|0[1-9]|1[0-2]|\d{4}-\d{2}-\d{2})', level: BLOCK}
+  - name: year
+    type: int
+    nullable: false
+  - name: grid_size_m
+    type: int
+    unit: m
+    nullable: false
+    checks:
+      - {rule: allowed_values, values: [90], level: BLOCK}
+  - name: lst_mean                 # ว่างได้ (เมฆบังทั้งช่อง) / นอก 15-70°C = เมฆหลงเหลือ: ไม่กักทั้งแถวเพราะ NDVI/NDBI ของแถวยังใช้ได้
+    type: float                    # serving กรองค่านอกช่วงทิ้งเอง (sql/serving/grid_cells.sql)
+    unit: degC
+    nullable: true
+    checks:
+      - {rule: range, min: 15, max: 70, level: WARN}
+  - name: lst_valid_ratio
+    type: float
+    unit: ratio
+    nullable: false
+    checks:
+      - {rule: range, min: 0, max: 1, level: BLOCK}
+  - name: lst_scenes
+    type: int
+    unit: scenes
+    nullable: false
+    checks:
+      - {rule: min, value: 0, level: BLOCK}
+  - name: ndvi_mean
+    type: float
+    unit: index
+    nullable: true
+    checks:
+      - {rule: range, min: -1, max: 1, level: BLOCK}
+  - name: ndbi_mean                # (SWIR1 - NIR) / (SWIR1 + NIR) สูง = สิ่งปลูกสร้าง/พื้นผิวแข็ง
+    type: float
+    unit: index
+    nullable: true
+    checks:
+      - {rule: range, min: -1, max: 1, level: BLOCK}
+  - name: s2_valid_ratio
+    type: float
+    unit: ratio
+    nullable: false
+    checks:
+      - {rule: range, min: 0, max: 1, level: BLOCK}
+  - name: s2_scenes
+    type: int
+    unit: scenes
+    nullable: false
+    checks:
+      - {rule: min, value: 0, level: BLOCK}
+  - name: builtup_pct
+    type: float
+    unit: percent
+    nullable: false
+    checks:
+      - {rule: range, min: 0, max: 100, level: BLOCK}

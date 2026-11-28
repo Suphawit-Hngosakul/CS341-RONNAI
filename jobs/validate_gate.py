@@ -168,6 +168,8 @@ def rule_label(col: str, chk: dict) -> str:
         return f"{col} not null"
     if r == "in_master_list":
         return f"{col} in master list"
+    if r == "pattern":
+        return f"{col} matches {chk['regex']}"
     return f"{col} {r}"
 
 
@@ -187,6 +189,8 @@ def check_mask(series: pd.Series, chk: dict, master: set[str] | None) -> pd.Seri
         bad = ~series.isin(chk["values"])
     elif r == "not_equal":
         bad = series == chk["value"]
+    elif r == "pattern":                                                   # ทั้งค่าต้องตรง regex (fullmatch)
+        bad = ~series.astype(str).str.fullmatch(chk["regex"])
     elif r == "in_master_list":
         if master is None:
             raise GateError("contract ใช้กฎ in_master_list แต่ไม่ได้กำหนด master_list")
