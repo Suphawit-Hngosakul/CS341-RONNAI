@@ -2,7 +2,7 @@
 
 GET /health
 GET /meta                                     ปี / ช่วงเวลา / รัศมีที่มี + เวลาที่ publish ล่าสุด
-GET /communities?year=&period=&radius=        รายชื่อชุมชนทั้งหมด + ค่า + คะแนน เรียงตามอันดับ
+GET /communities?year=&period=&radius=        รายชื่อชุมชนทั้งหมด + ค่า + คะแนน เรียงตามอันดับ (period = ANNUAL | HOT RAINY COOL | 01-12)
 GET /communities/{id}?year=&radius=&period=   ชุมชนเดียว: ค่าปัจจุบัน + รายเดือน + เทียบ 3 รัศมี
 GET /data/communities.geojson?radius=         ขอบเขตโซนชุมชน
 GET /data/buildings.geojson?community=        อาคาร 3D (ทั้งหมด หรือเฉพาะชุมชน)
@@ -121,7 +121,9 @@ def get_community(cid, q, event):
     rows = [r for r in load("metrics.json")["rows"] if r["community_id"] == cid and r["year"] == year]
     if not rows:
         return err(404, f"ไม่พบชุมชน {cid} ในปี {year}", event)
-    series = sorted([r for r in rows if r["radius_m"] == radius], key=lambda r: (r["period"] == "ANNUAL", r["period"]))
+    order = {"HOT": "1", "RAINY": "2", "COOL": "3"}            # เดือน 01-12 -> ฤดู -> ทั้งปี
+    series = sorted([r for r in rows if r["radius_m"] == radius],
+                    key=lambda r: (r["period"] == "ANNUAL", r["period"] in order, order.get(r["period"], r["period"])))
     current = next((r for r in series if r["period"] == period), None)
     by_radius = sorted([r for r in rows if r["period"] == period], key=lambda r: r["radius_m"])
     return resp(200, {"community": _info().get(cid, {"community_id": cid}), "year": year, "period": period,

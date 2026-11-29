@@ -412,7 +412,7 @@ def build_serving(rows, communities_fc=None, buildings_fc=None, query_id=None, m
         "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "athena_query_id": query_id,
         "years": years,
-        "periods": sorted({r["period"] for r in rows}, key=lambda p: (p == "ANNUAL", p)),
+        "periods": sorted({r["period"] for r in rows}, key=period_sort_key),
         "radii": sorted({r["radius_m"] for r in rows}),
         "counts": {"metric_rows": len(rows), "communities": len(ids), "zones": len(zones),
                    "buildings": len(buildings),

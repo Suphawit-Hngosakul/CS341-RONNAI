@@ -10,12 +10,13 @@
 --   dense_pr = percent_rank ของ builtup_pct     (อาคารแน่น -> ใกล้ 1)
 --   priority_score = 100 × (1·lst_pr + 1·green_pr + 1·dense_pr) / 3     <- ปรับน้ำหนักได้ที่ CTE scored
 --   tier: high >= 66.67 | moderate >= 33.33 | low < 33.33 | nodata = ค่าไม่ครบ (เมฆบัง)
+-- ช่วงเวลา: ANNUAL, 01-12 (จาก curated) และ HOT/RAINY/COOL (เฉลี่ยจากรายเดือน คำนวณในไฟล์นี้)
 -- เทียบกันเฉพาะในกลุ่ม (year, period, radius_m) เดียวกัน
 -- คุณภาพ: ค่า LST/NDVI ที่ valid_pixel_ratio < 0.5 ไม่ใช้จัดอันดับ (ค่านอก 15–70°C ถูกกักตั้งแต่ validate แล้ว)
 -- รันเองใน Athena ได้ (workgroup ronnai-wg) เป็น SELECT อย่างเดียว ไม่แก้ข้อมูล
 -- =============================================================================
 WITH
-base AS (
+base_m AS (
   SELECT community_id, radius_m, period, year,
          CASE WHEN lst_valid_pixel_ratio  >= 0.5 THEN lst_mean  END AS lst_mean,
          CASE WHEN lst_valid_pixel_ratio  >= 0.5 THEN lst_p90   END AS lst_p90,
@@ -23,6 +24,26 @@ base AS (
          CASE WHEN ndvi_valid_pixel_ratio >= 0.5 THEN green_ratio END AS green_ratio,
          builtup_pct, building_count, lst_n_scenes AS lst_scenes, ndvi_n_scenes AS ndvi_scenes
   FROM ronnai_curated.community_metrics
+),
+-- รายฤดู: เฉลี่ยจากค่ารายเดือนที่ผ่านเกณฑ์คุณภาพ (เดือนที่เมฆบังไม่ถูกนับ) ฤดูหนาว = ม.ค.-ก.พ. + พ.ย.-ธ.ค. ของปีเดียวกัน
+season_map (month, season) AS (
+  VALUES ('01', 'COOL'), ('02', 'COOL'), ('03', 'HOT'), ('04', 'HOT'), ('05', 'HOT'), ('06', 'RAINY'),
+         ('07', 'RAINY'), ('08', 'RAINY'), ('09', 'RAINY'), ('10', 'RAINY'), ('11', 'COOL'), ('12', 'COOL')
+),
+base_s AS (
+  SELECT b.community_id, b.radius_m, m.season AS period, b.year,
+         avg(b.lst_mean) AS lst_mean, avg(b.lst_p90) AS lst_p90,
+         avg(b.ndvi_mean) AS ndvi_mean, avg(b.green_ratio) AS green_ratio,
+         max(b.builtup_pct) AS builtup_pct, max(b.building_count) AS building_count,
+         sum(b.lst_scenes) AS lst_scenes, sum(b.ndvi_scenes) AS ndvi_scenes
+  FROM base_m b
+  JOIN season_map m ON m.month = b.period
+  GROUP BY b.community_id, b.radius_m, m.season, b.year
+),
+base AS (
+  SELECT * FROM base_m
+  UNION ALL
+  SELECT * FROM base_s
 ),
 ranked AS (
   SELECT community_id, radius_m, period, year,

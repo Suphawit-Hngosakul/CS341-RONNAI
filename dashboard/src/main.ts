@@ -60,7 +60,7 @@ async function loadSelection(first = false) {
     list.setItems(data.items);
     stats.render(data);
     const mapped = communityPeriod(sel) !== sel.period
-      ? ` · ข้อมูลชุมชนมีแค่รายเดือน/ทั้งปี จึงใช้ "${periodLabel(communityPeriod(sel))}" แทน`
+      ? ` · ข้อมูลชุมชนไม่มีรายฉาก จึงใช้เดือน "${periodLabel(communityPeriod(sel))}" แทน`
       : "";
     $("comm-note").textContent = (zones.features.length
       ? `โซน Voronoi รัศมี ${sel.radius} ม. · อัปเดต ${new Date(data.updated_at).toLocaleString("th-TH")}`

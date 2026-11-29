@@ -35,7 +35,8 @@ export function renderDetail(d: CommunityDetail) {
 
   const fs = factors(r);
   const acts = actions(r);
-  const missing = d.series.filter((s) => s.period !== "ANNUAL" && s.lst_mean === null).map((s) => periodLabel(s.period));
+  const isMonth = (p: string) => /^\d{2}$/.test(p);
+  const missing = d.series.filter((s) => isMonth(s.period) && s.lst_mean === null).map((s) => periodLabel(s.period));
 
   $("drawer-body").innerHTML = `
     <div class="prio-box tier-${tier}">
@@ -77,7 +78,7 @@ export function renderDetail(d: CommunityDetail) {
       </table>
     </div>`;
 
-  const months = d.series.filter((s) => s.period !== "ANNUAL");
+  const months = d.series.filter((s) => isMonth(s.period)); // กราฟรายเดือน (ไม่รวมฤดู/ทั้งปี)
   chart(document.getElementById("d-chart-month")!).setOption(
     {
       textStyle: FONT,

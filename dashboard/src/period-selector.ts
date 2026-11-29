@@ -18,13 +18,11 @@ export function kindOf(p: string): PeriodKind {
 }
 
 /**
- * ข้อมูลชุมชน (คะแนน/รายชื่อ) มีแค่ รายเดือน + ทั้งปี:
- *   รายฉาก -> ใช้เดือนของวันนั้น   รายฤดู -> ใช้ทั้งปี
+ * ข้อมูลชุมชน (คะแนน/รายชื่อ) มี ทั้งปี + รายฤดู + รายเดือน แต่ไม่มีรายฉาก:
+ *   รายฉาก -> ใช้เดือนของวันนั้น
  */
 export function communityPeriod(s: Selection): string {
-  if (s.kind === "scene") return s.period.slice(5, 7);
-  if (s.kind === "season") return "ANNUAL";
-  return s.period;
+  return s.kind === "scene" ? s.period.slice(5, 7) : s.period;
 }
 
 export function initSelectors(meta: Meta, onChange: (s: Selection) => void): Selection {

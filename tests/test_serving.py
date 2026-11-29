@@ -87,7 +87,7 @@ def test_build_serving_links_buildings_to_zones_and_names():
     files = pub.build_serving(serving_rows(), zones, bld, "q1", master=master)
     get = lambda k: json.loads(files["serving/" + k][0])  # noqa: E731
     meta = get("meta.json")
-    assert meta["counts"] == {"metric_rows": 6, "communities": 3, "zones": 2, "buildings": 3, "buildings_unassigned": 1}
+    assert meta["counts"] == {"metric_rows": 9, "communities": 3, "zones": 2, "buildings": 3, "buildings_unassigned": 1}
     a = next(c for c in get("communities.json")["items"] if c["community_id"] == "A")
     assert a["name"] == "ชุมชน A" and a["ref_buildings"] == 2 and a["tall_buildings"] == 1
     assert abs(a["lon"] - 100.0) < 1e-6 and abs(a["lat"] - 13.0) < 1e-6
@@ -126,7 +126,7 @@ def test_api_lists_ranked_communities(store):
 def test_api_single_community_has_monthly_series(store):
     code, body, _ = call("/communities/A", {"radius": "200", "period": "6"})
     assert code == 200 and body["period"] == "06" and body["current"]["period"] == "06"
-    assert [s["period"] for s in body["series"]] == ["06", "ANNUAL"]
+    assert [s["period"] for s in body["series"]] == ["06", "RAINY", "ANNUAL"]
 
 
 def test_api_errors_and_gzip(store, monkeypatch):
@@ -246,3 +246,15 @@ def test_grid_cells_in_utm_meters_are_converted_to_lonlat():
         "geometry": square(100.5, 13.8, 0.0004)}]}
     ring2 = pub.build_grid([], deg)[0]["grid/cells.geojson"]["features"][0]["geometry"]["coordinates"][0]
     assert ring2[0] == [100.4996, 13.7996]                          # องศาอยู่แล้ว ไม่แปลงซ้ำ
+
+
+def test_season_rows_average_valid_months_only():
+    """รายฤดูของชุมชน = เฉลี่ยรายเดือนในฤดู (เดือนที่เมฆบังไม่นับ) และจัดอันดับแยกเหมือนช่วงเวลาอื่น"""
+    rows = serving_rows("INSERT INTO ronnai_curated.community_metrics SELECT community_id, year, radius_m, '07', "
+                        "zone_type, lst_mean + 4, lst_p90, 0.1, lst_n_scenes, ndvi_mean, green_ratio, "
+                        "ndvi_valid_pixel_ratio, ndvi_n_scenes, builtup_pct, building_count, updated_at "
+                        "FROM ronnai_curated.community_metrics WHERE period = '06'")
+    rainy = by_key(rows, "RAINY")
+    assert rainy["A"]["lst_mean"] == 45.0                     # ก.ค. valid 0.1 -> ไม่นับ เหลือ มิ.ย. = 45
+    assert rainy["A"]["lst_scenes"] == 10 and rainy["A"]["priority_rank"] == 1
+    assert {r["period"] for r in map(pub.coerce, rows)} == {"ANNUAL", "06", "07", "RAINY"}
